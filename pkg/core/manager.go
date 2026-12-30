@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type managedTask struct {
+	snap   TaskStatusSnapshot
+	cancel context.CancelFunc
+}
+
+// Manager coordinates protocol drivers, persistent queue state, rate limiting, and reactive UI updates.
+type Manager struct {
+	mu          sync.RWMutex
+	storeDir    string
+	defaultDir  string
+	limiter     *RateLimiter
+	drivers     map[ProtocolKind]TransportDriver
+	driverOrder []TransportDriver
+	tasks       map[string]*managedTask
+	order       []string
+	subs        map[int]func()
+	nextSubID   int
+}
+
+// NewManager creates a transfer manager persisting state in storeDir and saving downloads to defaultDir.
+func NewManager(storeDir, defaultDir string) (*Manager, error) {
+	if storeDir != "" {
+		if err := os.MkdirAll(storeDir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	if defaultDir == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			defaultDir = filepath.Join(home, "Downloads")
+		} else {
+			defaultDir = os.TempDir()
+		}
+	}
+	_ = os.MkdirAll(defaultDir, 0o755)
+
+	m := &Manager{
+		storeDir:   storeDir,
+		defaultDir: defaultDir,
+		limiter:    NewRateLimiter(0),
+		drivers:    make(map[ProtocolKind]TransportDriver),
+		tasks:      make(map[string]*managedTask),
+		subs:       make(map[int]func()),
+	}
+	m.loadState()
+	return m, nil
+}
+
+// DefaultSaveDir returns the configured default output directory.
+func (m *Manager) DefaultSaveDir() string {
+	return m.defaultDir
+}
+
+// Limiter returns the global shared bandwidth token bucket.
+func (m *Manager) Limiter() *RateLimiter {
+	return m.limiter
+}
+
+// RegisterDriver mounts a protocol implementation into the transfer kernel.
+func (m *Manager) RegisterDriver(d TransportDriver) {
+	if d == nil {
+		return
+	}
+	m.mu.Lock()
+	m.drivers[d.Kind()] = d
+	m.driverOrder = append(m.driverOrder, d)
+	m.mu.Unlock()
+}
+
+// Subscribe registers a reactive listener invoked whenever task state or telemetry changes.
+func (m *Manager) Subscribe(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	m.mu.Lock()
+	id := m.nextSubID
+	m.nextSubID++
+	m.subs[id] = fn
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.subs, id)
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) notify() {
+	m.mu.RLock()
+	listeners := make([]func(), 0, len(m.subs))
+	for _, fn := range m.subs {
+		listeners = append(listeners, fn)
+	}
+	m.mu.RUnlock()
+	for _, fn := range listeners {
+		fn()
+	}
+}
+
+func newTaskID() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return "tsk_" + hex.EncodeToString(b[:])
+}
+
+func inferFileName(rawURI string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURI))
+	if err == nil {
+		if strings.EqualFold(u.Scheme, "magnet") {
+			if dn := u.Query().Get("dn"); dn != "" {
+				return filepath.Base(dn)
+			}
+			return "magnet-swarm"
+		}
+		base := filepath.Base(u.Path)
+		if base != "" && base != "." && base != "/" {
+			return base
+		}
+		if u.Host != "" {
+			return strings.ReplaceAll(u.Host, ":", "_")
+		}
+	}
+	return "download.bin"
+}
+
+func (m *Manager) resolveProtocolLocked(spec TaskSpec) (TransportDriver, error) {
+	if spec.Protocol != "" {
+		if d, ok := m.drivers[spec.Protocol]; ok {
+			return d, nil
+		}
+		return nil, fmt.Errorf("core: protocol driver %q is not mounted", spec.Protocol)
+	}
+	// Match more specialized drivers (stream, bittorrent) before generic HTTP.
+	for _, kind := range []ProtocolKind{ProtocolBitTorrent, ProtocolStreamMux, ProtocolSegmentedHTTP} {
+		if d, ok := m.drivers[kind]; ok && d.Supports(spec.URI) {
+			return d, nil
+		}
+	}
+	for _, d := range m.driverOrder {
+		if d.Supports(spec.URI) {
+			return d, nil
+		}
+	}
+	return nil, fmt.Errorf("core: no transport driver matches %q", spec.URI)
+}
+
+// Submit enqueues and starts a new transfer job.
+func (m *Manager) Submit(spec TaskSpec) (TaskStatusSnapshot, error) {
+	spec.URI = strings.TrimSpace(spec.URI)
+	if spec.URI == "" {
+		return TaskStatusSnapshot{}, errors.New("core: empty resource URI")
+	}
+	if spec.ID == "" {
+		spec.ID = newTaskID()
+	}
+	if spec.SaveDir == "" {
+		spec.SaveDir = m.defaultDir
+	}
+	if spec.MaxConnections <= 0 {
+		spec.MaxConnections = 8
+	}
+	if spec.CreatedAt.IsZero() {
+		spec.CreatedAt = time.Now()
+	}
+
+	m.mu.Lock()
+	drv, err := m.resolveProtocolLocked(spec)
+	if err != nil {
+		m.mu.Unlock()
+		return TaskStatusSnapshot{}, err
+	}
+	spec.Protocol = drv.Kind()
+	name := spec.FileName
+	if name == "" {
+		name = inferFileName(spec.URI)
+	}
+	snap := TaskStatusSnapshot{
+		Spec:         spec,
+		State:        StateQueued,
+		ResolvedName: name,
+		DestPath:     filepath.Join(spec.SaveDir, name),
+		Buckets:      make([]BucketState, 64),
+		UpdatedAt:    time.Now(),
+	}
+	mt := &managedTask{snap: snap}
+	m.tasks[spec.ID] = mt
+	m.order = append(m.order, spec.ID)
+	m.startLocked(mt, drv)
+	m.saveStateLocked()
+	m.mu.Unlock()
+
+	m.notify()
+	return snap, nil
+}
+
+func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
+	if mt.cancel != nil {
+		mt.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	mt.cancel = cancel
+	mt.snap.State = StateProbing
+	mt.snap.ErrorMsg = ""
+	mt.snap.AuthExpired = false
+	mt.snap.UpdatedAt = time.Now()
+
+	spec := mt.snap.Spec
+	rep := &taskReporter{mgr: m, id: spec.ID}
+
+	go func() {
+		err := drv.Execute(ctx, spec, rep)
+		m.mu.Lock()
+		cur, ok := m.tasks[spec.ID]
+		if !ok {
+			m.mu.Unlock()
+			return
+		}
+		cur.cancel = nil
+		cur.snap.SpeedBPS = 0
+		cur.snap.ActiveWorkers = 0
+		cur.snap.UpdatedAt = time.Now()
+
+		switch {
+		case err == nil:
+			if spec.ExpectedSHA256 != "" && cur.snap.DestPath != "" {
+				cur.snap.State = StateVerifying
+				m.mu.Unlock()
+				m.notify()
+
+				vErr := verifyFileSHA256(cur.snap.DestPath, spec.ExpectedSHA256)
+				m.mu.Lock()
+				if vErr != nil {
+					cur.snap.State = StateFailed
+					cur.snap.ErrorMsg = vErr.Error()
+				} else {
+					cur.snap.State = StateCompleted
+					cur.snap.Detail = "SHA-256 verified"
+				}
+			} else {
+				cur.snap.State = StateCompleted
+				if cur.snap.BytesTotal > 0 {
+					cur.snap.BytesDone = cur.snap.BytesTotal
+				}
+				for i := range cur.snap.Buckets {
+					cur.snap.Buckets[i] = BucketCompleted
+				}
+			}
+		case errors.Is(err, context.Canceled):
+			if cur.snap.State != StatePaused && cur.snap.State != StateCanceled {
+				cur.snap.State = StatePaused
+			}
+		default:
+			cur.snap.State = StateFailed
+			cur.snap.ErrorMsg = err.Error()
+		}
+		m.saveStateLocked()
+		m.mu.Unlock()
+		m.notify()
+	}()
+}
+
+func verifyFileSHA256(path, expectedHex string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, strings.TrimSpace(expectedHex)) {
+		return fmt.Errorf("integrity mismatch: got sha256 %s, expected %s", got, expectedHex)
+	}
+	return nil
+}
+
+// Pause halts active network workers for id while preserving checkpoint metadata on disk.
+func (m *Manager) Pause(id string) bool {
+	m.mu.Lock()
+	mt, ok := m.tasks[id]
+	if !ok || (mt.snap.State != StateActive && mt.snap.State != StateProbing && mt.snap.State != StateQueued) {
+		m.mu.Unlock()
+		return false
+	}
+	mt.snap.State = StatePaused
+	mt.snap.SpeedBPS = 0
+	mt.snap.ActiveWorkers = 0
+	mt.snap.UpdatedAt = time.Now()
+	if mt.cancel != nil {
+		mt.cancel()
+		mt.cancel = nil
+	}
+	m.saveStateLocked()
+	m.mu.Unlock()
+	m.notify()
+	return true
+}
+
+// Resume restarts a paused or failed transfer from its persisted disk checkpoint.
+func (m *Manager) Resume(id string) bool {
+	m.mu.Lock()
+	mt, ok := m.tasks[id]
+	if !ok || (mt.snap.State != StatePaused && mt.snap.State != StateFailed && mt.snap.State != StateCanceled) {
+		m.mu.Unlock()
+		return false
+	}
+	drv, err := m.resolveProtocolLocked(mt.snap.Spec)
+	if err != nil {
+		m.mu.Unlock()
+		return false
+	}
+	m.startLocked(mt, drv)
+	m.saveStateLocked()
+	m.mu.Unlock()
+	m.notify()
+	return true
+}
+
+// Cancel stops an active transfer and marks it canceled.
+func (m *Manager) Cancel(id string) bool {
+	m.mu.Lock()
+	mt, ok := m.tasks[id]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	mt.snap.State = StateCanceled
+	mt.snap.SpeedBPS = 0
+	mt.snap.ActiveWorkers = 0
+	mt.snap.UpdatedAt = time.Now()
+	if mt.cancel != nil {
+		mt.cancel()
+		mt.cancel = nil
+	}
+	m.saveStateLocked()
+	m.mu.Unlock()
+	m.notify()
+	return true
+}
+
+// List returns all tasks ordered newest-first.
+func (m *Manager) List() []TaskStatusSnapshot {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]TaskStatusSnapshot, 0, len(m.order))
+	for i := len(m.order) - 1; i >= 0; i-- {
+		if mt, ok := m.tasks[m.order[i]]; ok {
+			cp := mt.snap
+			if len(mt.snap.Buckets) > 0 {
+				cp.Buckets = append([]BucketState(nil), mt.snap.Buckets...)
+			}
+			out = append(out, cp)
+		}
+	}
+	return out
+}
+
+// Get returns the current snapshot for task id.
+func (m *Manager) Get(id string) (TaskStatusSnapshot, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	mt, ok := m.tasks[id]
+	if !ok {
+		return TaskStatusSnapshot{}, false
+	}
+	cp := mt.snap
+	cp.Buckets = append([]BucketState(nil), mt.snap.Buckets...)
+	return cp, true
+}
+
+// AggregateTelemetry returns active count, total live throughput, and completed count.
+func (m *Manager) AggregateTelemetry() (active int, totalSpeedBPS int64, completed int) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, mt := range m.tasks {
+		switch mt.snap.State {
+		case StateActive, StateProbing, StateVerifying:
+			active++
+			totalSpeedBPS += mt.snap.SpeedBPS
+		case StateCompleted:
+			completed++
+		}
+	}
+	return active, totalSpeedBPS, completed
+}
+
+func (m *Manager) stateFilePath() string {
+	if m.storeDir == "" {
+		return ""
+	}
+	return filepath.Join(m.storeDir, "tasks.json")
+}
+
+func (m *Manager) saveStateLocked() {
+	path := m.stateFilePath()
+	if path == "" {
+		return
+	}
+	list := make([]TaskStatusSnapshot, 0, len(m.order))
+	for _, id := range m.order {
+		if mt, ok := m.tasks[id]; ok {
+			list = append(list, mt.snap)
+		}
+	}
+	raw, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
+func (m *Manager) loadState() {
+	path := m.stateFilePath()
+	if path == "" {
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var list []TaskStatusSnapshot
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		return list[i].Spec.CreatedAt.Before(list[j].Spec.CreatedAt)
+	})
+	for _, sn := range list {
+		if sn.State == StateActive || sn.State == StateProbing {
+			sn.State = StatePaused
+			sn.SpeedBPS = 0
+			sn.ActiveWorkers = 0
+		}
+		m.tasks[sn.Spec.ID] = &managedTask{snap: sn}
+		m.order = append(m.order, sn.Spec.ID)
+	}
+}
+
+type taskReporter struct {
+	mgr *Manager
+	id  string
+}
+
+func (r *taskReporter) SetResolvedTarget(fileName, destPath string, totalBytes int64, resumable bool) {
+	r.mgr.mu.Lock()
+	if mt, ok := r.mgr.tasks[r.id]; ok {
+		if fileName != "" {
+			mt.snap.ResolvedName = fileName
+		}
+		if destPath != "" {
+			mt.snap.DestPath = destPath
+		}
+		mt.snap.BytesTotal = totalBytes
+		mt.snap.Resumable = resumable
+		mt.snap.State = StateActive
+		mt.snap.UpdatedAt = time.Now()
+	}
+	r.mgr.mu.Unlock()
+	r.mgr.notify()
+}
+
+func (r *taskReporter) UpdateProgress(bytesDone, speedBPS int64, activeWorkers, stealCount int, buckets []BucketState, detail string) {
+	r.mgr.mu.Lock()
+	if mt, ok := r.mgr.tasks[r.id]; ok {
+		mt.snap.BytesDone = bytesDone
+		mt.snap.SpeedBPS = speedBPS
+		mt.snap.ActiveWorkers = activeWorkers
+		mt.snap.StealCount = stealCount
+		if len(buckets) > 0 {
+			mt.snap.Buckets = append(mt.snap.Buckets[:0], buckets...)
+		}
+		if detail != "" {
+			mt.snap.Detail = detail
+		}
+		if mt.snap.State == StateProbing {
+			mt.snap.State = StateActive
+		}
+		mt.snap.UpdatedAt = time.Now()
+	}
+	r.mgr.mu.Unlock()
+	r.mgr.notify()
+}
+
+func (r *taskReporter) SetState(st TaskState, detail string) {
+	r.mgr.mu.Lock()
+	if mt, ok := r.mgr.tasks[r.id]; ok {
+		mt.snap.State = st
+		if detail != "" {
+			mt.snap.Detail = detail
+		}
+		mt.snap.UpdatedAt = time.Now()
+	}
+	r.mgr.mu.Unlock()
+	r.mgr.notify()
+}
+
+func (r *taskReporter) MarkAuthExpired(msg string) {
+	r.mgr.mu.Lock()
+	if mt, ok := r.mgr.tasks[r.id]; ok {
+		mt.snap.AuthExpired = true
+		mt.snap.Detail = msg
+		mt.snap.UpdatedAt = time.Now()
+	}
+	r.mgr.mu.Unlock()
+	r.mgr.notify()
+}
+
+func (r *taskReporter) Limiter() *RateLimiter {
+	return r.mgr.limiter
+}

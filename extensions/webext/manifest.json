@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Siphon Integration",
+  "version": "0.1.0",
+  "description": "High-speed download interception, authenticated session handoff, batch resource capture, and full-site mirroring.",
+  "permissions": [
+    "downloads",
+    "cookies",
+    "contextMenus",
+    "nativeMessaging",
+    "storage",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "16": "icons/icon_16.png",
+    "24": "icons/icon_24.png",
+    "32": "icons/icon_32.png",
+    "48": "icons/icon_48.png",
+    "128": "icons/icon_128.png"
+  },
+  "action": {
+    "default_title": "Siphon",
+    "default_icon": {
+      "16": "icons/icon_16.png",
+      "24": "icons/icon_24.png",
+      "32": "icons/icon_32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "Siphon",
+  "slug": "siphon",
+  "identifier": "io.github.scriptk1d.siphon",
+  "version": "0.1.0",
+  "publisher": "scriptk1d",
+  "copyright": "Copyright (c) 2026 scriptk1d. All rights reserved.",
+  "license": "MIT AND LicenseRef-MITNC-1.0",
+  "main": "./cmd/siphon",
+  "out": "dist",
+  "icon": "assets/icon.png",
+  "linux": {
+    "maintainer": "scriptk1d <https://github.com/scriptk1d>",
+    "comment": "High-Speed Download and Offline Site-Archiving Workbench for Desktop and Command Line",
+    "categories": [
+      "Network",
+      "FileTransfer",
+      "Utility"
+    ],
+    "webview": false,
+    "command": "siphon",
+    "formats": [
+      "deb",
+      "rpm",
+      "pkgbuild"
+    ]
+  },
+  "windows": {
+    "displayName": "Siphon",
+    "installDirName": "Siphon",
+    "icon": "assets/icon.ico"
+  },
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "dmgTitle": "Siphon",
+    "icon": "assets/icon.icns"
+  }
+}

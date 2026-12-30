@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
+package crawler
+
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/scriptk1d/siphon/pkg/authvault"
+	"github.com/scriptk1d/siphon/pkg/core"
+)
+
+var (
+	attrLinkRe = regexp.MustCompile(`(?i)\b(href|src)\s*=\s*["']([^"'#?]+)(?:\?[^"'#]*)?["']`)
+	cssURLRe   = regexp.MustCompile(`(?i)url\(\s*["']?([^"')#?]+)(?:\?[^"')#]*)?["']?\s*\)`)
+)
+
+// Driver executes bounded concurrent site mirroring, offline relative-link rewriting, and single-file ZIP archive export.
+type Driver struct {
+	client *http.Client
+	vault  *authvault.Vault
+}
+
+// NewDriver constructs a site-mirroring transport driver.
+func NewDriver(vault *authvault.Vault) *Driver {
+	return &Driver{
+		client: &http.Client{Timeout: 30 * time.Second},
+		vault:  vault,
+	}
+}
+
+// Kind returns the canonical protocol identifier.
+func (d *Driver) Kind() core.ProtocolKind { return core.ProtocolSiteMirror }
+
+// Supports returns false for implicit URI matching because site mirroring is invoked explicitly via ProtocolSiteMirror.
+func (d *Driver) Supports(_ string) bool { return false }
+
+type crawlNode struct {
+	u     *url.URL
+	depth int
+}
+
+func localRelPathForURL(u *url.URL, isHTML bool) string {
+	clean := path.Clean(u.Path)
+	if clean == "." || clean == "/" || strings.HasSuffix(u.Path, "/") {
+		clean = path.Join(clean, "index.html")
+	} else if isHTML && filepath.Ext(clean) == "" {
+		clean += ".html"
+	}
+	return strings.TrimPrefix(clean, "/")
+}
+
+func rewriteOfflineReferences(content string, pageURL, rootURL *url.URL, pageRelPath string) (string, []*url.URL) {
+	var discovered []*url.URL
+	pageDir := path.Dir(pageRelPath)
+
+	rewriteTarget := func(rawRef string) (string, bool) {
+		trimmed := strings.TrimSpace(rawRef)
+		if trimmed == "" || strings.HasPrefix(trimmed, "data:") || strings.HasPrefix(trimmed, "mailto:") || strings.HasPrefix(trimmed, "javascript:") {
+			return rawRef, false
+		}
+		refURL, err := url.Parse(trimmed)
+		if err != nil {
+			return rawRef, false
+		}
+		abs := pageURL.ResolveReference(refURL)
+		if !strings.EqualFold(abs.Hostname(), rootURL.Hostname()) || (abs.Scheme != "http" && abs.Scheme != "https") {
+			return rawRef, false
+		}
+		abs.Fragment = ""
+		discovered = append(discovered, abs)
+
+		ext := strings.ToLower(path.Ext(abs.Path))
+		likelyHTML := ext == "" || ext == ".html" || ext == ".htm"
+		targetRel := localRelPathForURL(abs, likelyHTML)
+		relLink, rErr := filepath.Rel(filepath.FromSlash(pageDir), filepath.FromSlash(targetRel))
+		if rErr != nil {
+			return targetRel, true
+		}
+		return filepath.ToSlash(relLink), true
+	}
+
+	rewritten := attrLinkRe.ReplaceAllStringFunc(content, func(m string) string {
+		sub := attrLinkRe.FindStringSubmatch(m)
+		if len(sub) < 3 {
+			return m
+		}
+		if newRef, ok := rewriteTarget(sub[2]); ok {
+			return fmt.Sprintf(`%s="%s"`, sub[1], newRef)
+		}
+		return m
+	})
+
+	rewritten = cssURLRe.ReplaceAllStringFunc(rewritten, func(m string) string {
+		sub := cssURLRe.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		if newRef, ok := rewriteTarget(sub[1]); ok {
+			return fmt.Sprintf(`url("%s")`, newRef)
+		}
+		return m
+	})
+
+	return rewritten, discovered
+}
+
+// Execute crawls a site graph up to spec.MaxDepth, rewrites links for offline viewing, and optionally bundles a .zip archive.
+func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.ProgressReporter) error {
+	rootURL, err := url.Parse(strings.TrimSpace(spec.URI))
+	if err != nil || rootURL.Host == "" {
+		return errors.New("crawler: invalid root site URL")
+	}
+	maxDepth := spec.MaxDepth
+	if maxDepth <= 0 {
+		maxDepth = 2
+	}
+
+	siteSlug := strings.ReplaceAll(rootURL.Host, ":", "_")
+	mirrorRoot := filepath.Join(spec.SaveDir, siteSlug+"-mirror")
+	if err := os.MkdirAll(mirrorRoot, 0o755); err != nil {
+		return err
+	}
+
+	targetDisplay := mirrorRoot
+	if spec.BundleArchive {
+		targetDisplay = mirrorRoot + ".zip"
+	}
+	if rep != nil {
+		rep.SetResolvedTarget(filepath.Base(targetDisplay), targetDisplay, 0, false)
+	}
+
+	visited := map[string]bool{rootURL.String(): true}
+	var visMu sync.Mutex
+
+	currentLevel := []crawlNode{{u: rootURL, depth: 0}}
+	var (
+		savedFiles []string
+		totalBytes int64
+		start      = time.Now()
+	)
+
+	workers := spec.MaxConnections
+	if workers <= 0 {
+		workers = 4
+	}
+
+	for len(currentLevel) > 0 {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var (
+			nextLevel []crawlNode
+			nextMu    sync.Mutex
+			wg        sync.WaitGroup
+			sem       = make(chan struct{}, workers)
+			firstErr  error
+			errOnce   sync.Once
+		)
+
+		for _, item := range currentLevel {
+			node := item
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				defer func() { <-sem }()
+
+				req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, node.u.String(), nil)
+				if rErr != nil {
+					return
+				}
+				if d.vault != nil {
+					d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
+				}
+				resp, rErr := d.client.Do(req)
+				if rErr != nil {
+					if node.depth == 0 {
+						errOnce.Do(func() { firstErr = rErr })
+					}
+					return
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode >= 400 {
+					if node.depth == 0 {
+						errOnce.Do(func() { firstErr = fmt.Errorf("crawler: root HTTP %d", resp.StatusCode) })
+					}
+					return
+				}
+				body, rErr := io.ReadAll(resp.Body)
+				if rErr != nil {
+					return
+				}
+
+				ct := strings.ToLower(resp.Header.Get("Content-Type"))
+				isHTML := strings.Contains(ct, "text/html") || strings.HasSuffix(node.u.Path, ".html") || node.u.Path == "" || strings.HasSuffix(node.u.Path, "/")
+				isCSS := strings.Contains(ct, "text/css") || strings.HasSuffix(node.u.Path, ".css")
+
+				relPath := localRelPathForURL(node.u, isHTML)
+				outBytes := body
+
+				if isHTML || isCSS {
+					rewritten, links := rewriteOfflineReferences(string(body), node.u, rootURL, relPath)
+					outBytes = []byte(rewritten)
+					if node.depth < maxDepth {
+						for _, child := range links {
+							key := child.String()
+							visMu.Lock()
+							seen := visited[key]
+							if !seen {
+								visited[key] = true
+							}
+							visMu.Unlock()
+							if !seen {
+								nextMu.Lock()
+								nextLevel = append(nextLevel, crawlNode{u: child, depth: node.depth + 1})
+								nextMu.Unlock()
+							}
+						}
+					}
+				}
+
+				fullOut := filepath.Join(mirrorRoot, filepath.FromSlash(relPath))
+				if err := os.MkdirAll(filepath.Dir(fullOut), 0o755); err == nil {
+					if os.WriteFile(fullOut, outBytes, 0o644) == nil {
+						nextMu.Lock()
+						savedFiles = append(savedFiles, fullOut)
+						totalBytes += int64(len(outBytes))
+						cnt := len(savedFiles)
+						tb := totalBytes
+						nextMu.Unlock()
+
+						if rep != nil {
+							el := max(0.001, time.Since(start).Seconds())
+							buckets := make([]core.BucketState, 64)
+							for b := 0; b < min(64, cnt*4); b++ {
+								buckets[b] = core.BucketCompleted
+							}
+							rep.UpdateProgress(tb, int64(float64(tb)/el), workers, 0, buckets, fmt.Sprintf("Mirrored %d offline assets (depth %d/%d)", cnt, node.depth, maxDepth))
+						}
+					}
+				}
+			}()
+		}
+
+		wg.Wait()
+		if firstErr != nil {
+			return firstErr
+		}
+		currentLevel = nextLevel
+	}
+
+	if spec.BundleArchive {
+		if err := zipDirectory(mirrorRoot, mirrorRoot+".zip"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func zipDirectory(srcDir, outZip string) error {
+	zf, err := os.Create(outZip)
+	if err != nil {
+		return err
+	}
+	defer zf.Close()
+
+	zw := zip.NewWriter(zf)
+	defer zw.Close()
+
+	return filepath.Walk(srcDir, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(srcDir, p)
+		if err != nil {
+			return err
+		}
+		w, err := zw.Create(filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(w, f)
+		return err
+	})
+}
