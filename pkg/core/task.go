@@ -37,6 +37,7 @@ const (
 type TaskSpec struct {
 	ID             string            `json:"id"`
 	URI            string            `json:"uri"`
+	Mirrors        []string          `json:"mirrors,omitempty"`
 	Protocol       ProtocolKind      `json:"protocol"`
 	SaveDir        string            `json:"save_dir"`
 	FileName       string            `json:"file_name,omitempty"`
@@ -53,21 +54,22 @@ type TaskSpec struct {
 
 // TaskStatusSnapshot provides a serializable live view of a task for IPC clients and Workbench UI.
 type TaskStatusSnapshot struct {
-	Spec          TaskSpec      `json:"spec"`
-	State         TaskState     `json:"state"`
-	ResolvedName  string        `json:"resolved_name"`
-	DestPath      string        `json:"dest_path"`
-	BytesDone     int64         `json:"bytes_done"`
-	BytesTotal    int64         `json:"bytes_total"`
-	SpeedBPS      int64         `json:"speed_bps"`
-	ActiveWorkers int           `json:"active_workers"`
-	StealCount    int           `json:"steal_count"`
-	Resumable     bool          `json:"resumable"`
-	AuthExpired   bool          `json:"auth_expired"`
-	Detail        string        `json:"detail,omitempty"`
-	ErrorMsg      string        `json:"error_msg,omitempty"`
-	Buckets       []BucketState `json:"buckets,omitempty"`
-	UpdatedAt     time.Time     `json:"updated_at"`
+	Spec           TaskSpec      `json:"spec"`
+	State          TaskState     `json:"state"`
+	ResolvedName   string        `json:"resolved_name"`
+	DestPath       string        `json:"dest_path"`
+	BytesDone      int64         `json:"bytes_done"`
+	BytesTotal     int64         `json:"bytes_total"`
+	SpeedBPS       int64         `json:"speed_bps"`
+	ActiveWorkers  int           `json:"active_workers"`
+	StealCount     int           `json:"steal_count"`
+	Resumable      bool          `json:"resumable"`
+	AuthExpired    bool          `json:"auth_expired"`
+	ComputedSHA256 string        `json:"computed_sha256,omitempty"`
+	Detail         string        `json:"detail,omitempty"`
+	ErrorMsg       string        `json:"error_msg,omitempty"`
+	Buckets        []BucketState `json:"buckets,omitempty"`
+	UpdatedAt      time.Time     `json:"updated_at"`
 }
 
 // ProgressReporter lets a TransportDriver push live progress and bitmap updates back into Manager.

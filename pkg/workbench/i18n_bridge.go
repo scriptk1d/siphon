@@ -63,7 +63,11 @@ func (a *App) localizedRailLabel(id WorkspaceTabID) string {
 }
 
 func (a *App) mountCommandPalette() {
-	palette.Mount(a.PaletteCtrl, func() []palette.Entry {
+	palette.MountWithOptions(a.PaletteCtrl, palette.Options{
+		Label:       func() string { return a.Svc.T("topbar.command_palette") },
+		Placeholder: func() string { return a.Svc.T("palette.placeholder") },
+		EmptyText:   func() string { return a.Svc.T("palette.empty") },
+	}, func() []palette.Entry {
 		entries := []palette.Entry{
 			{
 				ID: "act.new", Title: "Tasks: Add New Download Task",

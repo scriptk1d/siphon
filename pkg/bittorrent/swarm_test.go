@@ -495,3 +495,107 @@ func TestMagnetSwarmHighThroughputAndChokedPeers(t *testing.T) {
 	}
 	t.Fatal("timed out waiting for 4 MiB magnet swarm completion")
 }
+
+func TestSelectiveFileSwarmAndExtraTrackers(t *testing.T) {
+	drv := bittorrent.NewDriver(nil)
+	drv.SetExtraTrackers([]string{"udp://tracker.custom.example:6969/announce\nhttps://tracker.custom.example/announce", "invalid://skip"})
+	if got := drv.ExtraTrackers(); len(got) != 2 {
+		t.Fatalf("expected 2 sanitized extra trackers, got %v", got)
+	}
+
+	const pieceLen = 64 * 1024
+	const numPieces = 6 // 3 files x 2 pieces (128 KiB each)
+	payload := make([]byte, pieceLen*numPieces)
+	_, _ = rand.Read(payload)
+
+	var piecesHashes bytes.Buffer
+	for i := 0; i < numPieces; i++ {
+		h := sha1.Sum(payload[i*pieceLen : (i+1)*pieceLen])
+		piecesHashes.Write(h[:])
+	}
+	fileSize := int64(2 * pieceLen)
+	infoDict := map[string]any{
+		"name":         "bundle",
+		"piece length": int64(pieceLen),
+		"pieces":       piecesHashes.String(),
+		"files": []any{
+			map[string]any{"length": fileSize, "path": []any{"skip_first.bin"}},
+			map[string]any{"length": fileSize, "path": []any{"wanted_middle.bin"}},
+			map[string]any{"length": fileSize, "path": []any{"skip_last.bin"}},
+		},
+	}
+	infoRaw, err := bittorrent.EncodeBencode(infoDict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoHash := sha1.Sum(infoRaw)
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, aErr := ln.Accept()
+			if aErr != nil {
+				return
+			}
+			go serveMockSeeder(c, infoHash, infoRaw, payload, pieceLen, numPieces)
+		}
+	}()
+
+	var peerBytes [6]byte
+	addr := ln.Addr().(*net.TCPAddr)
+	copy(peerBytes[0:4], addr.IP.To4())
+	binary.BigEndian.PutUint16(peerBytes[4:6], uint16(addr.Port))
+
+	trSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		resp, _ := bittorrent.EncodeBencode(map[string]any{
+			"interval": int64(60),
+			"peers":    string(peerBytes[:]),
+		})
+		_, _ = w.Write(resp)
+	}))
+	defer trSrv.Close()
+
+	torrentBytes, err := bittorrent.EncodeBencode(map[string]any{
+		"announce": trSrv.URL + "/announce",
+		"info":     infoDict,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	torFile := filepath.Join(tmp, "bundle.torrent")
+	if err := os.WriteFile(torFile, torrentBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := filepath.Join(tmp, "out")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := drv.Execute(ctx, core.TaskSpec{
+		URI:           torFile,
+		Protocol:      core.ProtocolBitTorrent,
+		SaveDir:       outDir,
+		SelectedFiles: []int{1},
+	}, nil); err != nil {
+		t.Fatalf("selective torrent Execute failed: %v", err)
+	}
+
+	gotMiddle, err := os.ReadFile(filepath.Join(outDir, "bundle", "wanted_middle.bin"))
+	if err != nil {
+		t.Fatalf("expected wanted_middle.bin on disk: %v", err)
+	}
+	wantMiddle := payload[fileSize : 2*fileSize]
+	if !bytes.Equal(gotMiddle, wantMiddle) {
+		t.Fatal("wanted_middle.bin content mismatch")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "bundle", "skip_first.bin")); err == nil {
+		t.Fatal("expected unselected skip_first.bin NOT to be created")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "bundle", "skip_last.bin")); err == nil {
+		t.Fatal("expected unselected skip_last.bin NOT to be created")
+	}
+}

@@ -224,14 +224,20 @@ func hasLoopbackTrackers(tiers [][]string) bool {
 	return false
 }
 
-func appendPublicTrackers(tSpec *torrent.TorrentSpec) {
-	seen := make(map[string]bool, 32)
+func appendPublicTrackers(tSpec *torrent.TorrentSpec, userTrackers []string) {
+	seen := make(map[string]bool, 32+len(userTrackers))
 	for _, tier := range tSpec.Trackers {
 		for _, tr := range tier {
 			seen[strings.TrimSpace(tr)] = true
 		}
 	}
 	var extra []string
+	for _, tr := range userTrackers {
+		if !seen[tr] {
+			seen[tr] = true
+			extra = append(extra, tr)
+		}
+	}
 	for _, tr := range defaultPublicTrackers {
 		if !seen[tr] {
 			seen[tr] = true
@@ -310,7 +316,7 @@ func (d *Driver) executeSwarm(ctx context.Context, spec core.TaskSpec, meta Meta
 
 	localOnly := hasLoopbackTrackers(tSpec.Trackers)
 	if !localOnly {
-		appendPublicTrackers(tSpec)
+		appendPublicTrackers(tSpec, d.ExtraTrackers())
 	}
 
 	var (
@@ -386,13 +392,45 @@ func (d *Driver) executeSwarm(ctx context.Context, spec core.TaskSpec, meta Meta
 	if err != nil {
 		return err
 	}
+	allFiles := t.Files()
+	var selectedFiles []*torrent.File
+	if len(spec.SelectedFiles) > 0 && len(allFiles) > 0 && len(spec.SelectedFiles) < len(allFiles) {
+		wantIdx := make(map[int]bool, len(spec.SelectedFiles))
+		for _, idx := range spec.SelectedFiles {
+			if idx >= 0 && idx < len(allFiles) {
+				wantIdx[idx] = true
+			}
+		}
+		if len(wantIdx) > 0 {
+			for i, f := range allFiles {
+				if wantIdx[i] {
+					selectedFiles = append(selectedFiles, f)
+				} else {
+					f.Cancel()
+				}
+			}
+		}
+	}
+
 	totalBytes := info.TotalLength()
+	if len(selectedFiles) > 0 {
+		totalBytes = 0
+		for _, f := range selectedFiles {
+			totalBytes += f.Length()
+		}
+	}
 	if rep != nil {
 		rep.SetResolvedTarget(targetName, destTarget, totalBytes, true)
 	}
 
-	// Phase 2: Download all pieces using uTP + MSE + multi-peer 16 KiB block scheduling.
-	t.DownloadAll()
+	// Phase 2: Request only selected file pieces (or full torrent when all files are selected).
+	if len(selectedFiles) > 0 {
+		for _, f := range selectedFiles {
+			f.Download()
+		}
+	} else {
+		t.DownloadAll()
+	}
 
 	var (
 		meter      rollingSpeedMeter
@@ -406,6 +444,12 @@ func (d *Driver) executeSwarm(ctx context.Context, spec core.TaskSpec, meta Meta
 	for {
 		syncDownloadRateLimit(dlLimiter, rep, &lastLimit)
 		done := t.BytesCompleted()
+		if len(selectedFiles) > 0 {
+			done = 0
+			for _, f := range selectedFiles {
+				done += min(f.BytesCompleted(), f.Length())
+			}
+		}
 		st := t.Stats()
 		curRead := st.BytesReadUsefulData.Int64()
 		if curRead > lastRead {

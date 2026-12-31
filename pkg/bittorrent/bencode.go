@@ -31,6 +31,7 @@ type TorrentFileEntry struct {
 
 // MetainfoSummary holds parsed metadata for either a .torrent file or a Magnet v1/v2 URI.
 type MetainfoSummary struct {
+	SourceURI   string             `json:"source_uri,omitempty"`
 	Name        string             `json:"name"`
 	InfoHashV1  string             `json:"info_hash_v1,omitempty"`
 	InfoHashV2  string             `json:"info_hash_v2,omitempty"`

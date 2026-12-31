@@ -41,8 +41,14 @@ type Driver struct {
 
 // NewDriver constructs a site-mirroring transport driver.
 func NewDriver(vault *authvault.Vault) *Driver {
+	tr := &http.Transport{
+		Proxy:               authvault.TransportProxy(vault),
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     60 * time.Second,
+	}
 	return &Driver{
-		client: &http.Client{Timeout: 30 * time.Second},
+		client: &http.Client{Transport: tr, Timeout: 30 * time.Second},
 		vault:  vault,
 	}
 }
@@ -300,8 +306,12 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	}
 
 	if spec.BundleArchive {
-		if err := zipDirectory(mirrorRoot, mirrorRoot+".zip"); err != nil {
+		outZip := core.UniqueDestPath(mirrorRoot+".zip", nil)
+		if err := zipDirectory(mirrorRoot, outZip); err != nil {
 			return err
+		}
+		if rep != nil {
+			rep.SetResolvedTarget(filepath.Base(outZip), outZip, totalBytes, false)
 		}
 	}
 	return nil
@@ -355,6 +365,5 @@ func zipDirectory(srcDir, outZip string) error {
 		_ = os.Remove(tmpZip)
 		return err
 	}
-	_ = os.Remove(outZip)
 	return os.Rename(tmpZip, outZip)
 }

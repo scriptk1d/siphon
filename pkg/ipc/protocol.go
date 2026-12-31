@@ -203,7 +203,7 @@ func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *b
 		endpoint:   endpoint,
 		realSocket: realSocket,
 		token:      tok,
-		version:    "0.1.8",
+		version:    "0.1.9",
 		mgr:        mgr,
 		vault:      vault,
 		bt:         bt,
@@ -294,7 +294,16 @@ func (s *Server) handleConn(conn net.Conn) {
 func (s *Server) dispatch(method string, payload json.RawMessage) (any, error) {
 	switch method {
 	case MethodPing:
-		act, spd, comp := s.mgr.AggregateTelemetry()
+		var (
+			act, comp     int
+			spd, limitBPS int64
+		)
+		if s.mgr != nil {
+			act, spd, comp = s.mgr.AggregateTelemetry()
+			if lim := s.mgr.Limiter(); lim != nil {
+				limitBPS = lim.LimitBPS()
+			}
+		}
 		s.mu.Lock()
 		hasGUI := s.hasGUI
 		s.mu.Unlock()
@@ -304,7 +313,7 @@ func (s *Server) dispatch(method string, payload json.RawMessage) (any, error) {
 			ActiveTasks:   act,
 			Completed:     comp,
 			TotalSpeedBPS: spd,
-			LimitBPS:      s.mgr.Limiter().LimitBPS(),
+			LimitBPS:      limitBPS,
 		}, nil
 	case MethodActivate:
 		var req ActivatePayload

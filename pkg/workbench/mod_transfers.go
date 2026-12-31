@@ -538,6 +538,22 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					taskID := t.Spec.ID
+					taskSnap := t
+					if t.State == core.StateCompleted {
+						cardIconActionBtn(sv.TPeek("transfers.action.open_file"), IconOpenExternal, s.Palette.Accent, rad.SM, func() {
+							sv.OpenTaskFile(taskSnap)
+						})
+					}
+					if t.DestPath != "" || t.Spec.SaveDir != "" {
+						cardIconActionBtn(sv.TPeek("transfers.action.open_folder"), icons.Folder, s.Palette.Text, rad.SM, func() {
+							sv.RevealTaskInFolder(taskSnap)
+						})
+					}
+					if t.Spec.URI != "" {
+						cardIconActionBtn(sv.TPeek("transfers.action.copy_link"), icons.Copy, s.Palette.TextMuted, rad.SM, func() {
+							sv.CopyTextToClipboard(taskSnap.Spec.URI, sv.TPeek("transfers.toast.link_copied"))
+						})
+					}
 					if isActive {
 						cardIconActionBtn("Pause Task", IconPause, s.Palette.Text, rad.SM, func() {
 							sv.RunTaskAction(func() { sv.Mgr.Pause(taskID) })
@@ -721,14 +737,46 @@ func renderLiveSegmentMatrix(k *wb.Kernel) {
 				}
 			})
 
-			ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
-				legendDot("#10b981", "Verified on Disk", cellR)
-				legendDot("#38bdf8", "Split & Accelerated", cellR)
-				legendDot("#0284c7", "Active Stream", cellR)
-				if isLight {
-					legendDot("#dce4f0", "Queued Range", cellR)
-				} else {
-					legendDot("#17263f", "Queued Range", cellR)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
+					legendDot("#10b981", "Verified on Disk", cellR)
+					legendDot("#38bdf8", "Split & Accelerated", cellR)
+					legendDot("#0284c7", "Active Stream", cellR)
+					if isLight {
+						legendDot("#dce4f0", "Queued Range", cellR)
+					} else {
+						legendDot("#17263f", "Queued Range", cellR)
+					}
+				})
+
+				hashingID := ""
+				if sv.HashingTaskSig != nil {
+					hashingID = sv.HashingTaskSig.Get()
+				}
+				if snap.ComputedSHA256 != "" {
+					sum := snap.ComputedSHA256
+					short := sum
+					if len(sum) > 20 {
+						short = sum[:12] + "..." + sum[len(sum)-8:]
+					}
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text("SHA-256: "+short).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Hex("#10b981")))
+						button.SecondarySM(sv.T("inspector.copy_sha256"), func() {
+							sv.CopyTextToClipboard(sum, sv.TPeek("inspector.sha256_copied"))
+						})
+					})
+				} else if snap.State == core.StateCompleted && snap.Spec.Protocol != core.ProtocolSiteMirror {
+					tid := snap.Spec.ID
+					button.Render(button.Options{
+						Label:        sv.T("inspector.compute_sha256"),
+						LoadingLabel: sv.T("inspector.computing_sha256"),
+						Loading:      hashingID == tid,
+						Size:         button.SizeSM,
+						Variant:      button.VariantSecondary,
+						OnClick: func() {
+							sv.ComputeTaskSHA256Async(tid)
+						},
+					})
 				}
 			})
 		})

@@ -19,6 +19,7 @@ import (
 	wb "github.com/scriptk1d/nothing/workbench"
 
 	"github.com/scriptk1d/siphon/pkg/appicon"
+	"github.com/scriptk1d/siphon/pkg/authvault"
 	"github.com/scriptk1d/siphon/pkg/bridge"
 	"github.com/scriptk1d/siphon/pkg/i18n"
 	"github.com/scriptk1d/siphon/pkg/updater"
@@ -107,7 +108,7 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 					input.Field(sv.T("settings.downloads.folder_label"), sv.T("settings.downloads.folder_hint"), "", func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-							ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {
+							ui.Box().Style(s.Width(0), s.Grow(1), s.Padding(22, 0, 0, 0)).Children(func() {
 								input.Text(saveDirSig, input.TextOptions{
 									Placeholder: sv.Mgr.DefaultSaveDir(),
 								})
@@ -138,12 +139,26 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 					})
 
 					if sv.AppRef != nil {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Start)).Children(func() {
 							ui.Box().Style(s.Width(240)).Children(func() {
 								input.Field(sv.T("settings.downloads.connections_label"), sv.T("settings.downloads.connections_hint"), "", func() {
 									input.NumberStepper(sv.AppRef.NewConnSig, 1, 32, 2, func(_ int) {
 										savePrefs()
 									})
+								})
+							})
+							ui.Box().Style(s.Width(240)).Children(func() {
+								input.Field(sv.T("settings.downloads.max_active_label"), sv.T("settings.downloads.max_active_hint"), "", func() {
+									input.NumberStepper(sv.MaxActiveSig, 0, 16, 1, func(n int) {
+										sv.Mgr.SetMaxActiveTasks(n)
+										savePrefs()
+									})
+								})
+							})
+							ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {
+								input.Switch(sv.AutoCategorySig, sv.T("settings.downloads.auto_category"), func(on bool) {
+									sv.Mgr.SetAutoCategoryDirs(on)
+									savePrefs()
 								})
 							})
 						})
@@ -195,6 +210,7 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 							sv.Toast.Push(sv.TPeek("settings.bandwidth.updated"), sv.TPeek("settings.bandwidth.desc"), feedback.ToneAccent)
 						})
 					})
+
 				})
 			})
 
@@ -335,6 +351,65 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 					})
 				})
 			}
+
+			// 4b. Outbound Network Proxy
+			card.Card(func() {
+				card.Header(
+					icons.Globe,
+					sv.T("settings.proxy.mode_label"),
+					"Route HTTP, HTTPS, streaming, site mirror, and tracker requests via system or custom HTTP/SOCKS5 proxy",
+					nil,
+				)
+				applyProxy := func(mode string) {
+					if sv.Vault != nil {
+						if err := sv.Vault.SetProxy(mode, sv.ProxyURLSig.Peek()); err != nil {
+							sv.Toast.Push("Invalid Proxy", err.Error(), feedback.ToneDanger)
+							return
+						}
+					}
+					sv.ProxyModeSig.Set(mode)
+					savePrefs()
+					sv.Toast.Push(sv.TPeek("settings.proxy.updated"), mode, feedback.ToneAccent)
+				}
+				ui.Dynamic(func() {
+					curMode := sv.ProxyModeSig.Get()
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						for _, opt := range []struct{ Mode, Label string }{
+							{authvault.ProxyModeSystem, sv.T("settings.proxy.system")},
+							{authvault.ProxyModeDirect, sv.T("settings.proxy.direct")},
+							{authvault.ProxyModeCustom, sv.T("settings.proxy.custom")},
+						} {
+							o := opt
+							v := button.VariantSecondary
+							if curMode == o.Mode {
+								v = button.VariantPrimary
+							}
+							button.Render(button.Options{
+								Label:   o.Label,
+								Variant: v,
+								Size:    button.SizeSM,
+								OnClick: func() {
+									if o.Mode == authvault.ProxyModeCustom && strings.TrimSpace(sv.ProxyURLSig.Peek()) == "" {
+										sv.ProxyModeSig.Set(authvault.ProxyModeCustom)
+										return
+									}
+									applyProxy(o.Mode)
+								},
+							})
+						}
+						if curMode == authvault.ProxyModeCustom {
+							ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {
+								input.Text(sv.ProxyURLSig, input.TextOptions{
+									Placeholder: sv.T("settings.proxy.url_placeholder"),
+								})
+							})
+							button.PrimarySM(sv.T("settings.proxy.apply"), func() {
+								applyProxy(authvault.ProxyModeCustom)
+							})
+						}
+					})
+				})
+			})
 
 			// 5. Interface, Language & About Siphon
 			if sv.AppRef != nil {

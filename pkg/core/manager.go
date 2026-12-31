@@ -35,6 +35,8 @@ type Manager struct {
 	saveMu       sync.Mutex
 	storeDir     string
 	defaultDir   string
+	maxActive    int
+	autoCategory bool
 	limiter      *RateLimiter
 	drivers      map[ProtocolKind]TransportDriver
 	driverOrder  []TransportDriver
@@ -227,18 +229,24 @@ func (m *Manager) Submit(spec TaskSpec) (TaskStatusSnapshot, error) {
 	if name == "" {
 		name = inferFileName(spec.URI)
 	}
+	spec.SaveDir = m.applyAutoCategoryDirLocked(spec.SaveDir, spec.Protocol, name)
 	snap := TaskStatusSnapshot{
 		Spec:         spec,
 		State:        StateQueued,
 		ResolvedName: name,
 		DestPath:     filepath.Join(spec.SaveDir, name),
 		Buckets:      make([]BucketState, 64),
+		Detail:       "Waiting in queue",
 		UpdatedAt:    time.Now(),
 	}
 	mt := &managedTask{snap: snap}
 	m.tasks[spec.ID] = mt
 	m.order = append(m.order, spec.ID)
-	m.startLocked(mt, drv)
+	if m.canStartAnotherLocked() {
+		mt.snap.Detail = ""
+		m.startLocked(mt, drv)
+	}
+	snap = mt.snap
 	m.mu.Unlock()
 	m.saveState()
 
@@ -290,6 +298,7 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 					m.mu.Lock()
 					cur, ok = m.tasks[spec.ID]
 					if !ok || cur.doneCh != doneCh || cur.snap.State == StateCanceled || cur.snap.State == StatePaused {
+						m.promoteQueuedLocked()
 						m.mu.Unlock()
 						return
 					}
@@ -304,6 +313,7 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 						for i := range cur.snap.Buckets {
 							cur.snap.Buckets[i] = BucketCompleted
 						}
+						cur.snap.ComputedSHA256 = strings.ToLower(strings.TrimSpace(spec.ExpectedSHA256))
 						cur.snap.Detail = "SHA-256 verified"
 					}
 				} else {
@@ -323,6 +333,7 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 				cur.snap.State = StateFailed
 				cur.snap.ErrorMsg = err.Error()
 			}
+			m.promoteQueuedLocked()
 			m.mu.Unlock()
 			m.saveState()
 			m.notify()
@@ -374,6 +385,7 @@ func (m *Manager) Pause(id string) bool {
 	cancel := mt.cancel
 	doneCh := mt.doneCh
 	mt.cancel = nil
+	m.promoteQueuedLocked()
 	m.mu.Unlock()
 	m.saveState()
 
@@ -419,7 +431,15 @@ func (m *Manager) Resume(id string) bool {
 		m.mu.Unlock()
 		return false
 	}
-	m.startLocked(mt, drv)
+	if m.canStartAnotherLocked() {
+		mt.snap.Detail = ""
+		m.startLocked(mt, drv)
+	} else {
+		mt.snap.State = StateQueued
+		mt.snap.ErrorMsg = ""
+		mt.snap.Detail = "Waiting in queue"
+		mt.snap.UpdatedAt = time.Now()
+	}
 	m.mu.Unlock()
 	m.saveState()
 	m.notify()
@@ -440,6 +460,7 @@ func (m *Manager) Cancel(id string) bool {
 	mt.snap.UpdatedAt = time.Now()
 	cancel := mt.cancel
 	mt.cancel = nil
+	m.promoteQueuedLocked()
 	m.mu.Unlock()
 	m.saveState()
 	if cancel != nil {
@@ -467,6 +488,7 @@ func (m *Manager) Remove(id string, deleteFiles bool) bool {
 			break
 		}
 	}
+	m.promoteQueuedLocked()
 	m.mu.Unlock()
 	m.saveState()
 
@@ -655,13 +677,14 @@ func (m *Manager) loadState() {
 	}
 	var list []TaskStatusSnapshot
 	if err := json.Unmarshal(raw, &list); err != nil {
+		PreserveCorruptFile(path)
 		return
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		return list[i].Spec.CreatedAt.Before(list[j].Spec.CreatedAt)
 	})
 	for _, sn := range list {
-		if sn.State == StateActive || sn.State == StateProbing || sn.State == StateVerifying {
+		if sn.State == StateActive || sn.State == StateProbing || sn.State == StateVerifying || sn.State == StateQueued {
 			sn.State = StatePaused
 			sn.SpeedBPS = 0
 			sn.ActiveWorkers = 0

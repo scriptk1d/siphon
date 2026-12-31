@@ -297,9 +297,51 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
+  build-extensions:
+    name: Package Browser Extensions (Chrome & Firefox)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Package Chrome (.zip) and Firefox (.xpi) extensions
+        env:
+          PREP_VERSION: ${{ needs.prepare.outputs.version }}
+          PREP_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 scripts/package-extensions.py             --src extensions/webext             --out release-assets             --version "${PREP_VERSION}"             --tag "${PREP_TAG}"
+          ls -lh release-assets/
+
+      - name: Sign Firefox XPI via Mozilla AMO (optional when secrets configured)
+        if: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
+        env:
+          PREP_VERSION: ${{ needs.prepare.outputs.version }}
+          PREP_TAG: ${{ needs.prepare.outputs.tag }}
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          mkdir -p /tmp/siphon-fx-src /tmp/siphon-fx-signed
+          unzip -q "release-assets/siphon-${PREP_TAG}-browser-firefox.xpi" -d /tmp/siphon-fx-src
+          npx --yes web-ext@8 sign             --source-dir /tmp/siphon-fx-src             --artifacts-dir /tmp/siphon-fx-signed             --channel unlisted             --amo-metadata "" || true
+          SIGNED="$(ls /tmp/siphon-fx-signed/*.xpi 2>/dev/null | head -n1 || true)"
+          if [ -n "$SIGNED" ] && [ -f "$SIGNED" ]; then
+            cp "$SIGNED" "release-assets/siphon-${PREP_TAG}-browser-firefox.xpi"
+            echo "Replaced Firefox XPI with Mozilla AMO signed build: $SIGNED"
+          else
+            echo "AMO signing did not emit a signed XPI; keeping unsigned XPI."
+          fi
+
+      - name: Upload browser extension release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-extensions-all
+          path: release-assets/*
+          if-no-files-found: error
+
   publish-release:
     name: Generate Checksums & Publish GitHub Release
-    needs: [prepare, build-linux, build-standalone-multiarch, build-windows, build-macos]
+    needs: [prepare, build-linux, build-standalone-multiarch, build-windows, build-macos, build-extensions]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -320,7 +362,8 @@ jobs:
           python3 - << 'PY'
           import pathlib, re, sys
           pat = re.compile(r'^siphon-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?-(linux|macos|windows)-(amd64|arm64|universal|386|riscv64|loong64)(-(setup|portable|cli|PKGBUILD))?(\.(deb|rpm|dmg|exe|zip|app\.zip|tar\.gz|tar\.zst))?$')
-          bad = [p.name for p in sorted(pathlib.Path(".").iterdir()) if p.is_file() and p.name != "SHA256SUMS.txt" and not pat.match(p.name)]
+          pat_ext = re.compile(r'^siphon-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?-browser-(chrome\.zip|firefox\.xpi)$')
+          bad = [p.name for p in sorted(pathlib.Path(".").iterdir()) if p.is_file() and p.name != "SHA256SUMS.txt" and not (pat.match(p.name) or pat_ext.match(p.name))]
           if bad:
               sys.exit("Non-canonical release artifact filenames:\n" + "\n".join(bad))
           print("All release artifact filenames match canonical template.")

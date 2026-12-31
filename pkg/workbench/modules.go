@@ -91,8 +91,15 @@ type Services struct {
 	AutoInterceptSig     *ui.Signal[bool]
 	StreamSniffSig       *ui.Signal[bool]
 	ClipWatchSig         *ui.Signal[bool]
+	MaxActiveSig         *ui.Signal[int]
+	AutoCategorySig      *ui.Signal[bool]
+	ProxyModeSig         *ui.Signal[string]
+	ProxyURLSig          *ui.Signal[string]
+	ExtraTrackersSig     *ui.Signal[string]
+	HashingTaskSig       *ui.Signal[string]
 	MinInterceptMBSig    *ui.Signal[int]
 	ChromiumExtIDSig     *ui.Signal[string]
+	clipTracker          *clipboardTracker
 	SnifferDialogOpen    *ui.Signal[bool]
 	SniffedResourcesSig  *ui.Signal[[]ipc.SniffedResource]
 	AuthRulesSig         *ui.Signal[[]authvault.DomainCredentialRule]
@@ -109,9 +116,12 @@ type Services struct {
 	forceDirty           atomic.Bool
 	authDirty            atomic.Bool
 	torrentDirty         atomic.Bool
+	inspectGen           atomic.Uint64
 	pendingMetaMu        sync.Mutex
 	pendingMeta          *bittorrent.MetainfoSummary
 	pendingMetaErr       string
+	pendingMetaGen       uint64
+	pendingMetaURI       string
 	pendingUIMu          sync.Mutex
 	pendingUI            []func()
 	pendingUIDirty       atomic.Bool
@@ -194,11 +204,27 @@ func (sv *Services) MarkAuthDirty() {
 	sv.wakeUI()
 }
 
+// BeginTorrentInspect advances the inspection generation token so stale callbacks are discarded.
+func (sv *Services) BeginTorrentInspect() uint64 {
+	return sv.inspectGen.Add(1)
+}
+
 // DeliverTorrentInspect queues an async torrent inspection result for application on the UI thread.
 func (sv *Services) DeliverTorrentInspect(meta *bittorrent.MetainfoSummary, errMsg string) {
+	src := ""
+	if meta != nil {
+		src = strings.TrimSpace(meta.SourceURI)
+	}
+	sv.DeliverTorrentInspectFor(0, src, meta, errMsg)
+}
+
+// DeliverTorrentInspectFor queues an async torrent inspection result tagged with its request generation and source URI.
+func (sv *Services) DeliverTorrentInspectFor(gen uint64, sourceURI string, meta *bittorrent.MetainfoSummary, errMsg string) {
 	sv.pendingMetaMu.Lock()
 	sv.pendingMeta = meta
 	sv.pendingMetaErr = errMsg
+	sv.pendingMetaGen = gen
+	sv.pendingMetaURI = strings.TrimSpace(sourceURI)
 	sv.pendingMetaMu.Unlock()
 	sv.torrentDirty.Store(true)
 	sv.wakeUI()
@@ -301,11 +327,25 @@ func (sv *Services) SyncOnUIThread() {
 		sv.pendingMetaMu.Lock()
 		meta := sv.pendingMeta
 		errMsg := sv.pendingMetaErr
+		gen := sv.pendingMetaGen
+		srcURI := sv.pendingMetaURI
 		sv.pendingMeta = nil
 		sv.pendingMetaErr = ""
+		sv.pendingMetaGen = 0
+		sv.pendingMetaURI = ""
 		sv.pendingMetaMu.Unlock()
-		sv.TorrentInspectingSig.Set(false)
-		if errMsg != "" {
+		staleGen := gen != 0 && gen != sv.inspectGen.Load()
+		curURI := strings.TrimSpace(sv.TorrentURISig.Peek())
+		if srcURI == "" && meta != nil {
+			srcURI = strings.TrimSpace(meta.SourceURI)
+		}
+		staleURI := srcURI != "" && curURI != srcURI
+		if !staleGen {
+			sv.TorrentInspectingSig.Set(false)
+		}
+		if staleGen || staleURI {
+			// Discard stale inspection callback so it never clobbers newer user input.
+		} else if errMsg != "" {
 			sv.Toast.Push("Inspection Error", errMsg, feedback.ToneDanger)
 		} else if meta != nil {
 			sv.TorrentMetaSig.Set(meta)
@@ -343,6 +383,7 @@ type App struct {
 
 	// New Download modal form signals
 	NewURLSig      *ui.Signal[string]
+	NewMirrorsSig  *ui.Signal[string]
 	NewFileNameSig *ui.Signal[string]
 	NewSaveDirSig  *ui.Signal[string]
 	NewSHA256Sig   *ui.Signal[string]
@@ -386,7 +427,14 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 		AutoInterceptSig:     ui.NewSignal(true),
 		StreamSniffSig:       ui.NewSignal(true),
 		ClipWatchSig:         ui.NewSignal(true),
+		MaxActiveSig:         ui.NewSignal(5),
+		AutoCategorySig:      ui.NewSignal(false),
+		ProxyModeSig:         ui.NewSignal(authvault.ProxyModeSystem),
+		ProxyURLSig:          ui.NewSignal(""),
+		ExtraTrackersSig:     ui.NewSignal(""),
+		HashingTaskSig:       ui.NewSignal(""),
 		MinInterceptMBSig:    ui.NewSignal(1),
+		clipTracker:          newClipboardTracker(),
 		ChromiumExtIDSig:     ui.NewSignal(""),
 		SnifferDialogOpen:    ui.NewSignal(false),
 		SniffedResourcesSig:  ui.NewSignalFunc([]ipc.SniffedResource(nil), nil),
@@ -452,6 +500,7 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 		CustomPaletteOpenSig:   ui.NewSignal(false),
 		QuickDropURLSig:        ui.NewSignal(""),
 		NewURLSig:              ui.NewSignal(""),
+		NewMirrorsSig:          ui.NewSignal(""),
 		NewFileNameSig:         ui.NewSignal(""),
 		NewSaveDirSig:          ui.NewSignal(mgr.DefaultSaveDir()),
 		NewSHA256Sig:           ui.NewSignal(""),
@@ -493,6 +542,23 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 	}
 	if cfg.DefaultConnections >= 1 && cfg.DefaultConnections <= 32 {
 		app.NewConnSig.Set(cfg.DefaultConnections)
+	}
+	if cfg.MaxActiveTasks != nil && *cfg.MaxActiveTasks >= 0 && *cfg.MaxActiveTasks <= 16 {
+		sv.MaxActiveSig.Set(*cfg.MaxActiveTasks)
+		mgr.SetMaxActiveTasks(*cfg.MaxActiveTasks)
+	}
+	sv.AutoCategorySig.Set(cfg.AutoCategoryDirs)
+	mgr.SetAutoCategoryDirs(cfg.AutoCategoryDirs)
+	if cfg.ProxyMode != "" {
+		sv.ProxyModeSig.Set(cfg.ProxyMode)
+	}
+	sv.ProxyURLSig.Set(cfg.ProxyURL)
+	if vault != nil {
+		_ = vault.SetProxy(sv.ProxyModeSig.Peek(), cfg.ProxyURL)
+	}
+	sv.ExtraTrackersSig.Set(cfg.ExtraTrackers)
+	if bt != nil && strings.TrimSpace(cfg.ExtraTrackers) != "" {
+		bt.SetExtraTrackers(strings.Split(cfg.ExtraTrackers, "\n"))
 	}
 	app.SetCornerGeometry(cfg.CornerRadius)
 	if cfg.CustomTheme != nil && cfg.ThemeID == cfg.CustomTheme.Name {
@@ -690,6 +756,20 @@ func (a *App) RenderRoot() {
 						Label: "Tasks",
 						Populate: func(m *ui.Menu) {
 							m.Item("New Download Task...").OnClick(func() { a.Svc.NewDialogOpen.Set(true) })
+							m.Item("Import URL List (.txt)...").OnClick(func() {
+								a.Svc.PickURLListFile("Import URL List", func(txt string) {
+									a.NewURLSig.Set(txt)
+									a.Svc.NewDialogOpen.Set(true)
+								})
+							})
+							m.Item(a.Svc.TPeek("transfers.action.export_links")).OnClick(func() {
+								exp := core.ExportQueueURIs(a.Svc.Mgr.List())
+								if exp == "" {
+									a.Svc.Toast.Push("Queue Empty", "No download links to export", feedback.ToneNeutral)
+									return
+								}
+								a.Svc.CopyTextToClipboard(exp, a.Svc.TPeek("transfers.toast.link_copied"))
+							})
 							m.Item("Open Magnet / Torrent...").OnClick(func() { a.SwitchWorkspace(TabBitTorrent) })
 							m.Item("Mirror Website Offline...").OnClick(func() { a.SwitchWorkspace(TabSiteMirror) })
 							m.Separator()
@@ -881,98 +961,11 @@ func (a *App) RenderRoot() {
 		a.renderRecentNotificationsModal()
 		a.renderConfirmActionModal()
 		a.mountCommandPalette()
-		feedback.RenderToastViewport(a.Svc.Toast)
+		feedback.RenderToastOverlay(a.Svc.Toast)
 
 		// 5. Choreographed Startup Animation Overlay
 		ui.Show(a.SplashActiveSig.Get, func() {
 			a.renderStartupSplashOverlay()
-		})
-	})
-}
-
-func (a *App) renderRailItem(item WorkspaceEntry) {
-	ui.Dynamic(func() {
-		active := a.Kernel.ActiveTabID.Get() == string(item.ID)
-		rt := theme.ActiveRadiusTokens()
-		tileBg := s.Transparent
-		fg := s.Palette.TextMuted
-		if active {
-			tileBg = s.Palette.Accent.Alpha(0.16)
-			fg = s.Palette.Accent
-		}
-
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Align(s.Center),
-			s.Cursor(s.CursorPointer),
-		).OnClick(func() {
-			a.SwitchWorkspace(item.ID)
-		}).Children(func() {
-			barCol := s.Transparent
-			if active {
-				barCol = s.Palette.Accent
-			}
-			ui.Box().Style(
-				s.Width(3),
-				s.Height(24),
-				s.Radius(2),
-				s.Background(barCol),
-			)
-
-			ui.Column().Style(
-				s.Width(0),
-				s.Grow(1),
-				s.Padding(7, 2),
-				s.Align(s.Center),
-				s.Gap(3),
-				s.Radius(rt.MD),
-				s.Background(tileBg),
-				s.Hover(s.Background(s.Palette.Accent.Alpha(0.10))),
-			).Children(func() {
-				ui.Icon(item.Icon).Style(s.Width(19), s.Height(19), s.Shrink(0), s.TextColor(fg))
-				ui.Text(a.localizedRailLabel(item.ID)).Style(
-					s.FontSize(9.5),
-					s.FontWeight(s.Semibold),
-					s.TextColor(fg),
-					s.SingleLine(true),
-				)
-			})
-		})
-	})
-}
-
-func (a *App) renderSlimPrimaryRail() {
-	entries := DefaultWorkspaceEntries()
-	settingsEntry := WorkspaceEntry{
-		ID:          TabSettings,
-		ShortLabel:  "Settings",
-		Title:       "Settings",
-		Description: "Download folder, speed limits, capture, and updates",
-		Icon:        icons.Settings,
-		Order:       60,
-	}
-
-	ui.Column().Style(
-		s.Width(68),
-		s.Height(s.Fill),
-		s.Shrink(0),
-		s.Padding(10, 6),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(0, 1, 0, 0),
-		s.BorderColor(s.Palette.Border),
-	).Children(func() {
-		// Top Navigation Icons
-		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			for _, ent := range entries {
-				a.renderRailItem(ent)
-			}
-		})
-
-		// Bottom-Left Settings Button (unified rail style)
-		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			a.renderRailItem(settingsEntry)
 		})
 	})
 }

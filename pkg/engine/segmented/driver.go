@@ -61,6 +61,7 @@ func NewDriver(vault *authvault.Vault, minStealBytes int64) *Driver {
 		minStealBytes = defaultMinStealBytes
 	}
 	tr := &http.Transport{
+		Proxy:                 authvault.TransportProxy(vault),
 		MaxIdleConns:          256,
 		MaxIdleConnsPerHost:   64,
 		IdleConnTimeout:       90 * time.Second,
@@ -89,6 +90,7 @@ func (d *Driver) Supports(uri string) bool {
 }
 
 type probeInfo struct {
+	primaryURI   string
 	fileName     string
 	totalBytes   int64
 	acceptRanges bool
@@ -168,7 +170,25 @@ func sleepBackoff(ctx context.Context, attempt int) error {
 	}
 }
 
-func (d *Driver) probe(ctx context.Context, spec core.TaskSpec, rep core.ProgressReporter) (probeInfo, error) {
+func (d *Driver) probe(ctx context.Context, pool *mirrorPool, spec core.TaskSpec, rep core.ProgressReporter) (probeInfo, error) {
+	candidates := pool.allURIs()
+	var lastErr error
+	for _, targetURI := range candidates {
+		info, err := d.probeOneEndpoint(ctx, targetURI, spec, rep)
+		if err == nil {
+			info.primaryURI = targetURI
+			return info, nil
+		}
+		lastErr = err
+		pool.markFailure(targetURI, false)
+		if ctx.Err() != nil {
+			return probeInfo{}, ctx.Err()
+		}
+	}
+	return probeInfo{}, lastErr
+}
+
+func (d *Driver) probeOneEndpoint(ctx context.Context, targetURI string, spec core.TaskSpec, rep core.ProgressReporter) (probeInfo, error) {
 	var lastErr error
 	for attempt := 0; attempt <= maxSegmentRetries; attempt++ {
 		if attempt > 0 {
@@ -176,7 +196,7 @@ func (d *Driver) probe(ctx context.Context, spec core.TaskSpec, rep core.Progres
 				return probeInfo{}, err
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URI, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURI, nil)
 		if err != nil {
 			return probeInfo{}, err
 		}
@@ -245,13 +265,22 @@ func checkpointMatchesRemote(cm checkpointMeta, info probeInfo) bool {
 	return true
 }
 
-func (d *Driver) claimDestPath(basePath string) string {
+func (d *Driver) claimDestPath(basePath string, allowExisting func(candidate string) bool) string {
 	d.activeMu.Lock()
 	defer d.activeMu.Unlock()
 	if d.activePaths == nil {
 		d.activePaths = make(map[string]struct{})
 	}
-	if _, busy := d.activePaths[basePath]; !busy {
+	canUse := func(cand string) bool {
+		if _, busy := d.activePaths[cand]; busy {
+			return false
+		}
+		if _, err := os.Stat(cand); os.IsNotExist(err) {
+			return true
+		}
+		return allowExisting != nil && allowExisting(cand)
+	}
+	if canUse(basePath) {
 		d.activePaths[basePath] = struct{}{}
 		return basePath
 	}
@@ -259,7 +288,7 @@ func (d *Driver) claimDestPath(basePath string) string {
 	stem := strings.TrimSuffix(basePath, ext)
 	for i := 1; i < 10000; i++ {
 		cand := fmt.Sprintf("%s (%d)%s", stem, i, ext)
-		if _, busy := d.activePaths[cand]; !busy {
+		if canUse(cand) {
 			d.activePaths[cand] = struct{}{}
 			return cand
 		}
@@ -276,7 +305,8 @@ func (d *Driver) releaseDestPath(path string) {
 
 // Execute runs dynamic work-stealing segmented HTTP download or single-stream fallback.
 func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.ProgressReporter) error {
-	info, err := d.probe(ctx, spec, rep)
+	pool := newMirrorPool(spec.URI, spec.Mirrors)
+	info, err := d.probe(ctx, pool, spec, rep)
 	if err != nil {
 		return err
 	}
@@ -288,7 +318,10 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	if err != nil {
 		return err
 	}
-	destPath = d.claimDestPath(destPath)
+	destPath = d.claimDestPath(destPath, func(cand string) bool {
+		_, mErr := os.Stat(cand + ".siphon.meta")
+		return mErr == nil
+	})
 	defer d.releaseDestPath(destPath)
 	resolvedName := filepath.Base(destPath)
 	metaPath := destPath + ".siphon.meta"
@@ -298,7 +331,11 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	}
 
 	if !info.acceptRanges || info.totalBytes <= 0 || spec.MaxConnections <= 1 {
-		return d.downloadSingleStream(ctx, spec, destPath, info.totalBytes, rep)
+		streamSpec := spec
+		if info.primaryURI != "" {
+			streamSpec.URI = info.primaryURI
+		}
+		return d.downloadSingleStream(ctx, streamSpec, destPath, info.totalBytes, rep)
 	}
 
 	// Load or initialize sparse file & checkpoint spans (invalidating stale data if remote ETag changed).
@@ -393,6 +430,9 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 					workers := int(activeWorkers.Load())
 					planner.RenderBucketsInto(bucketScratch)
 					detail := fmt.Sprintf("%d active connections · %d dynamic splits", workers, steals)
+					if pool.len() > 1 {
+						detail = fmt.Sprintf("%d mirrors · %s", pool.len(), detail)
+					}
 					rep.UpdateProgress(planner.CompletedBytes(), smoothSpeed, workers, steals, bucketScratch, detail)
 				}
 			}
@@ -417,7 +457,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 				}
 
 				activeWorkers.Add(1)
-				wErr := d.transferSpanWithRetry(workerCtx, spec, info, outFile, planner, span, &bytesDelta, rep)
+				wErr := d.transferSpanWithRetry(workerCtx, pool, spec, info, outFile, planner, span, &bytesDelta, rep)
 				activeWorkers.Add(-1)
 
 				if wErr != nil {
@@ -467,6 +507,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 
 func (d *Driver) transferSpanWithRetry(
 	ctx context.Context,
+	pool *mirrorPool,
 	spec core.TaskSpec,
 	info probeInfo,
 	outFile *os.File,
@@ -478,17 +519,26 @@ func (d *Driver) transferSpanWithRetry(
 	offset := span.Current
 	var lastErr error
 
-	for attempt := 0; attempt <= maxSegmentRetries; attempt++ {
+	maxAttempts := maxSegmentRetries + pool.len()
+	for attempt := 0; attempt <= maxAttempts; attempt++ {
 		if offset >= span.End {
 			return nil
 		}
 		if attempt > 0 {
-			if err := sleepBackoff(ctx, attempt-1); err != nil {
+			if err := sleepBackoff(ctx, min(attempt-1, 4)); err != nil {
 				return err
 			}
 		}
-
-		nextOff, done, retryable, err := d.streamRangeAttempt(ctx, spec, info, outFile, planner, span.ID, offset, span.End, bytesDelta, rep)
+		targetURI := pool.pick()
+		nextOff, done, retryable, err := d.streamRangeAttempt(ctx, targetURI, pool.len() > 1, spec, info, outFile, planner, span.ID, offset, span.End, bytesDelta, rep)
+		if err == nil || done {
+			pool.markSuccess(targetURI)
+		} else {
+			pool.markFailure(targetURI, !retryable)
+			if pool.len() > 1 && targetURI != info.primaryURI {
+				retryable = true
+			}
+		}
 		offset = nextOff
 		if done || err == nil {
 			return nil
@@ -503,6 +553,8 @@ func (d *Driver) transferSpanWithRetry(
 
 func (d *Driver) streamRangeAttempt(
 	ctx context.Context,
+	targetURI string,
+	multiMirror bool,
 	spec core.TaskSpec,
 	info probeInfo,
 	outFile *os.File,
@@ -514,7 +566,7 @@ func (d *Driver) streamRangeAttempt(
 	rep core.ProgressReporter,
 ) (newOffset int64, done bool, retryable bool, err error) {
 	offset := startOffset
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URI, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURI, nil)
 	if err != nil {
 		return offset, false, false, err
 	}
@@ -522,7 +574,7 @@ func (d *Driver) streamRangeAttempt(
 		d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
 	}
 	req.Header.Set("Range", formatRangeHeader(offset, initialEnd-1))
-	if info.etag != "" && !strings.HasPrefix(info.etag, "W/") {
+	if !multiMirror && info.etag != "" && !strings.HasPrefix(info.etag, "W/") {
 		req.Header.Set("If-Range", info.etag)
 	}
 
@@ -554,6 +606,11 @@ func (d *Driver) streamRangeAttempt(
 	}
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
 		return offset, false, false, fmt.Errorf("segmented: unexpected status %d on range [%d,%d)", resp.StatusCode, offset, initialEnd)
+	}
+	if multiMirror && resp.StatusCode == http.StatusPartialContent {
+		if crTotal := parseContentRangeTotal(resp.Header.Get("Content-Range")); crTotal > 0 && crTotal != info.totalBytes {
+			return offset, false, false, fmt.Errorf("segmented: mirror size mismatch (%d != %d)", crTotal, info.totalBytes)
+		}
 	}
 
 	bufPtr := ioBufferPool.Get().(*[]byte)

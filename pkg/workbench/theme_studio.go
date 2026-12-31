@@ -51,6 +51,11 @@ type AppearanceConfig struct {
 	ChromiumExtID      string            `json:"chromium_ext_id,omitempty"`
 	DefaultSaveDir     string            `json:"default_save_dir,omitempty"`
 	DefaultConnections int               `json:"default_connections,omitempty"`
+	MaxActiveTasks     *int              `json:"max_active_tasks,omitempty"`
+	AutoCategoryDirs   bool              `json:"auto_category_dirs"`
+	ProxyMode          string            `json:"proxy_mode,omitempty"`
+	ProxyURL           string            `json:"proxy_url,omitempty"`
+	ExtraTrackers      string            `json:"extra_trackers,omitempty"`
 	MinimizeToTray     bool              `json:"minimize_to_tray"`
 	LaunchAtLogin      bool              `json:"launch_at_login"`
 	StartSilent        bool              `json:"start_silent"`
@@ -58,6 +63,7 @@ type AppearanceConfig struct {
 }
 
 func defaultAppearanceConfig() AppearanceConfig {
+	defMaxActive := 5
 	return AppearanceConfig{
 		ThemeID:            "Siphon Midnight",
 		LastDarkID:         "Siphon Midnight",
@@ -71,6 +77,7 @@ func defaultAppearanceConfig() AppearanceConfig {
 		ClipWatch:          true,
 		MinInterceptMB:     1,
 		DefaultConnections: 8,
+		MaxActiveTasks:     &defMaxActive,
 		MinimizeToTray:     true,
 		LaunchAtLogin:      false,
 		StartSilent:        false,
@@ -253,6 +260,22 @@ func (a *App) saveAppearance() {
 		}
 		if a.Svc.ChromiumExtIDSig != nil {
 			cfg.ChromiumExtID = a.Svc.ChromiumExtIDSig.Peek()
+		}
+		if a.Svc.MaxActiveSig != nil {
+			mv := a.Svc.MaxActiveSig.Peek()
+			cfg.MaxActiveTasks = &mv
+		}
+		if a.Svc.AutoCategorySig != nil {
+			cfg.AutoCategoryDirs = a.Svc.AutoCategorySig.Peek()
+		}
+		if a.Svc.ProxyModeSig != nil {
+			cfg.ProxyMode = a.Svc.ProxyModeSig.Peek()
+		}
+		if a.Svc.ProxyURLSig != nil {
+			cfg.ProxyURL = a.Svc.ProxyURLSig.Peek()
+		}
+		if a.Svc.ExtraTrackersSig != nil {
+			cfg.ExtraTrackers = a.Svc.ExtraTrackersSig.Peek()
 		}
 	}
 	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {

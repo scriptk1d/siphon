@@ -239,6 +239,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 	)
 	quitApp := func() {
 		quitOnce.Do(func() {
+			app.StopClipboardWatcher()
 			if tray != nil {
 				tray.Destroy()
 			}
@@ -353,6 +354,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 			})
 		})
 		appicon.ApplyWindowIcon(win)
+		app.StartClipboardWatcher()
 		win.OnMaximize(func() { app.WinMaximized.Set(true) })
 		win.OnUnmaximize(func() { app.WinMaximized.Set(false) })
 		win.OnClose(func(e *desktop.CloseEvent) {
@@ -443,6 +445,7 @@ func runCLI(args []string) error {
 		name := fs.String("name", "", "override output file name")
 		conn := fs.Int("conn", 8, "concurrent connections")
 		sha := fs.String("sha256", "", "expected SHA-256 checksum")
+		mirrorsRaw := fs.String("mirror", "", "comma-separated fallback/parallel mirror URLs")
 		standalone := fs.Bool("standalone", false, "download inline without daemon")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -452,6 +455,7 @@ func runCLI(args []string) error {
 		}
 		return submitOrStandalone(core.TaskSpec{
 			URI:            fs.Arg(0),
+			Mirrors:        workbench.ParseMirrorInput(*mirrorsRaw),
 			SaveDir:        *outDir,
 			FileName:       *name,
 			MaxConnections: *conn,

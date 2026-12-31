@@ -193,8 +193,14 @@ type Driver struct {
 
 // NewDriver constructs a streaming manifest transport driver.
 func NewDriver(vault *authvault.Vault) *Driver {
+	tr := &http.Transport{
+		Proxy:               authvault.TransportProxy(vault),
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     60 * time.Second,
+	}
 	return &Driver{
-		client: &http.Client{Timeout: 45 * time.Second},
+		client: &http.Client{Transport: tr, Timeout: 45 * time.Second},
 		vault:  vault,
 	}
 }
@@ -202,10 +208,13 @@ func NewDriver(vault *authvault.Vault) *Driver {
 // Kind returns the canonical protocol identifier.
 func (d *Driver) Kind() core.ProtocolKind { return core.ProtocolStreamMux }
 
-// Supports matches HLS (.m3u8) manifest URIs.
+// Supports matches HLS (.m3u8) and MPEG-DASH (.mpd) streaming manifest URIs.
 func (d *Driver) Supports(uri string) bool {
 	u := strings.ToLower(strings.TrimSpace(uri))
-	return strings.Contains(u, ".m3u8")
+	if idx := strings.IndexAny(u, "?#"); idx >= 0 {
+		u = u[:idx]
+	}
+	return strings.HasSuffix(u, ".m3u8") || strings.HasSuffix(u, ".mpd") || strings.Contains(u, ".m3u8?") || strings.Contains(u, ".mpd?")
 }
 
 func (d *Driver) fetchBytesWithRetry(ctx context.Context, target string, spec core.TaskSpec) ([]byte, error) {
@@ -256,18 +265,33 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	if err != nil {
 		return err
 	}
-	variantURL, segments, err := ParseM3U8(spec.URI, raw)
-	if err != nil {
-		return err
-	}
-	if variantURL != "" && len(segments) == 0 {
-		raw, err = d.fetchBytesWithRetry(ctx, variantURL, spec)
+	var (
+		segments   []SegmentItem
+		defaultExt = ".ts"
+	)
+	if IsMPDPayload(spec.URI, raw) {
+		segments, defaultExt, err = ParseMPD(spec.URI, raw)
 		if err != nil {
 			return err
 		}
-		_, segments, err = ParseM3U8(variantURL, raw)
+	} else {
+		var variantURL string
+		variantURL, segments, err = ParseM3U8(spec.URI, raw)
 		if err != nil {
 			return err
+		}
+		if variantURL != "" && len(segments) == 0 {
+			raw, err = d.fetchBytesWithRetry(ctx, variantURL, spec)
+			if err != nil {
+				return err
+			}
+			_, segments, err = ParseM3U8(variantURL, raw)
+			if err != nil {
+				return err
+			}
+		}
+		if len(segments) > 0 && segments[0].InitMap != "" {
+			defaultExt = ".mp4"
 		}
 	}
 	if len(segments) == 0 {
@@ -276,11 +300,14 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 
 	outName := spec.FileName
 	if outName == "" {
-		outName = "stream.ts"
-	} else if strings.HasSuffix(strings.ToLower(outName), ".m3u8") {
-		outName = strings.TrimSuffix(outName, filepath.Ext(outName)) + ".ts"
+		outName = "stream" + defaultExt
+	} else {
+		lExt := strings.ToLower(filepath.Ext(outName))
+		if lExt == ".m3u8" || lExt == ".mpd" {
+			outName = strings.TrimSuffix(outName, filepath.Ext(outName)) + defaultExt
+		}
 	}
-	outName = core.SanitizeFileName(outName, "stream.ts")
+	outName = core.SanitizeFileName(outName, "stream"+defaultExt)
 	destPath, err := core.SafeJoinUnder(spec.SaveDir, outName)
 	if err != nil {
 		return err
@@ -440,6 +467,10 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		return firstErr
 	}
 
+	destPath = core.UniqueDestPath(destPath, nil)
+	if rep != nil {
+		rep.SetResolvedTarget(filepath.Base(destPath), destPath, 0, false)
+	}
 	tmpOut := destPath + ".siphon.part"
 	out, err := os.OpenFile(tmpOut, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -481,6 +512,5 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		_ = os.Remove(tmpOut)
 		return err
 	}
-	_ = os.Remove(destPath)
 	return os.Rename(tmpOut, destPath)
 }

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -26,17 +27,23 @@ const maxMetainfoBytes = 32 * 1024 * 1024 // 32 MiB ceiling on .torrent files
 
 // Driver implements BitTorrent v1/v2 metainfo inspection, magnet parsing, and streaming BEP-19 WebSeed piece-verified swarming.
 type Driver struct {
-	client    *http.Client
-	vault     *authvault.Vault
-	btMu      sync.Mutex
-	btClient  *torrent.Client
-	dlLimiter *rate.Limiter
+	client        *http.Client
+	vault         *authvault.Vault
+	btMu          sync.Mutex
+	btClient      *torrent.Client
+	dlLimiter     *rate.Limiter
+	extraTrackers []string
 }
 
 // NewDriver constructs a BitTorrent and Magnet swarm driver.
 func NewDriver(vault *authvault.Vault) *Driver {
+	tr := &http.Transport{
+		Proxy:           authvault.TransportProxy(vault),
+		MaxIdleConns:    32,
+		IdleConnTimeout: 60 * time.Second,
+	}
 	return &Driver{
-		client: &http.Client{Timeout: 60 * time.Second},
+		client: &http.Client{Transport: tr, Timeout: 60 * time.Second},
 		vault:  vault,
 	}
 }
@@ -54,7 +61,9 @@ func (d *Driver) Supports(uri string) bool {
 func (d *Driver) Inspect(ctx context.Context, uri string) (MetainfoSummary, error) {
 	u := strings.TrimSpace(uri)
 	if strings.HasPrefix(strings.ToLower(u), "magnet:?") {
-		return ParseMagnetURI(u)
+		m, err := ParseMagnetURI(u)
+		m.SourceURI = u
+		return m, err
 	}
 	if strings.HasPrefix(strings.ToLower(u), "http://") || strings.HasPrefix(strings.ToLower(u), "https://") {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -76,7 +85,9 @@ func (d *Driver) Inspect(ctx context.Context, uri string) (MetainfoSummary, erro
 		if err != nil {
 			return MetainfoSummary{}, err
 		}
-		return InspectTorrentBytes(raw)
+		m, err := InspectTorrentBytes(raw)
+		m.SourceURI = u
+		return m, err
 	}
 	st, err := os.Stat(u)
 	if err != nil {
@@ -89,7 +100,9 @@ func (d *Driver) Inspect(ctx context.Context, uri string) (MetainfoSummary, erro
 	if err != nil {
 		return MetainfoSummary{}, err
 	}
-	return InspectTorrentBytes(raw)
+	m, err := InspectTorrentBytes(raw)
+	m.SourceURI = u
+	return m, err
 }
 
 // Execute streams and SHA-1 piece-verifies torrent payloads to disk without buffering the entire payload in RAM.
@@ -133,6 +146,10 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		return fmt.Errorf("bittorrent: WebSeed HTTP %d", resp.StatusCode)
 	}
 
+	destPath = core.UniqueDestPath(destPath, nil)
+	if rep != nil {
+		rep.SetResolvedTarget(filepath.Base(destPath), destPath, meta.TotalBytes, false)
+	}
 	tmpPath := destPath + ".siphon.part"
 	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -215,4 +232,36 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	}
 	cleanupTmp = false
 	return nil
+}
+
+// SetExtraTrackers configures user-supplied tracker announce URLs merged into every non-local swarm.
+func (d *Driver) SetExtraTrackers(raw []string) {
+	var cleaned []string
+	seen := make(map[string]struct{}, len(raw))
+	for _, line := range raw {
+		for _, tok := range strings.Fields(line) {
+			u := strings.TrimSpace(tok)
+			l := strings.ToLower(u)
+			if !strings.HasPrefix(l, "udp://") && !strings.HasPrefix(l, "http://") && !strings.HasPrefix(l, "https://") && !strings.HasPrefix(l, "ws://") && !strings.HasPrefix(l, "wss://") {
+				continue
+			}
+			if _, dup := seen[u]; dup {
+				continue
+			}
+			seen[u] = struct{}{}
+			cleaned = append(cleaned, u)
+		}
+	}
+	d.btMu.Lock()
+	d.extraTrackers = cleaned
+	d.btMu.Unlock()
+}
+
+// ExtraTrackers returns a copy of user-configured extra tracker announce URLs.
+func (d *Driver) ExtraTrackers() []string {
+	d.btMu.Lock()
+	defer d.btMu.Unlock()
+	out := make([]string, len(d.extraTrackers))
+	copy(out, d.extraTrackers)
+	return out
 }

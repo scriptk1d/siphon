@@ -163,3 +163,42 @@ func WriteFileAtomic(targetPath string, data []byte, perm os.FileMode) error {
 	}
 	return nil
 }
+
+// UniqueDestPath returns basePath when no conflicting file exists on disk (or allowExisting
+// explicitly permits reusing it, such as resuming an active checkpoint). Otherwise it allocates
+// a non-colliding sibling path ("name (1).ext", "name (2).ext", ...) to prevent silent overwrites.
+func UniqueDestPath(basePath string, allowExisting func(candidate string) bool) string {
+	isFree := func(cand string) bool {
+		if _, err := os.Stat(cand); os.IsNotExist(err) {
+			return true
+		}
+		return allowExisting != nil && allowExisting(cand)
+	}
+	if isFree(basePath) {
+		return basePath
+	}
+	ext := filepath.Ext(basePath)
+	stem := strings.TrimSuffix(basePath, ext)
+	for i := 1; i < 10000; i++ {
+		cand := fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		if isFree(cand) {
+			return cand
+		}
+	}
+	var suffix [4]byte
+	_, _ = rand.Read(suffix[:])
+	return fmt.Sprintf("%s (%s)%s", stem, hex.EncodeToString(suffix[:]), ext)
+}
+
+// PreserveCorruptFile saves a forensic backup copy of a malformed config/state file so
+// subsequent atomic writes do not permanently destroy potentially recoverable user data.
+func PreserveCorruptFile(path string) {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var suffix [4]byte
+	_, _ = rand.Read(suffix[:])
+	bak := fmt.Sprintf("%s.corrupt.%s.bak", path, hex.EncodeToString(suffix[:]))
+	_ = os.WriteFile(bak, raw, 0o600)
+}

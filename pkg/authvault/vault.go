@@ -61,12 +61,15 @@ type DomainCredentialRule struct {
 
 // Vault manages persisted domain credential rules and ephemeral browser session handoffs.
 type Vault struct {
-	mu        sync.RWMutex
-	storeFile string
-	rules     []DomainCredentialRule
-	sessions  []EphemeralBrowserSession
-	subs      map[int]func()
-	nextSubID int
+	mu          sync.RWMutex
+	storeFile   string
+	rules       []DomainCredentialRule
+	sessions    []EphemeralBrowserSession
+	subs        map[int]func()
+	nextSubID   int
+	proxyMode   string
+	proxyRaw    string
+	proxyParsed *url.URL
 }
 
 // NewVault loads or initializes an authentication vault stored in storeDir.
@@ -332,5 +335,7 @@ func (v *Vault) load() {
 	if err != nil {
 		return
 	}
-	_ = json.Unmarshal(raw, &v.rules)
+	if err := json.Unmarshal(raw, &v.rules); err != nil {
+		core.PreserveCorruptFile(v.storeFile)
+	}
 }

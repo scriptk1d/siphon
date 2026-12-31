@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/anacrolix/torrent v1.66.2
-	github.com/scriptk1d/nothing v0.9.0
+	github.com/scriptk1d/nothing v0.9.1
 	golang.org/x/sys v0.50.0
 	golang.org/x/time v0.14.0
 )

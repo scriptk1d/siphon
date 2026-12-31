@@ -107,7 +107,7 @@ func (a *App) renderNewDownloadModal() {
 		Width:    540,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				input.Field("Download Links", "Supports HTTP/HTTPS, Magnet URIs, .torrent files, and .m3u8 media playlists", "", func() {
+				input.Field("Download Links", a.Svc.T("modal.add.range_hint"), "", func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 						ui.TextArea(a.NewURLSig).
 							Placeholder("https://releases.example.com/sdk-v2.4.tar.zst\nmagnet:?xt=urn:btih:...").
@@ -121,19 +121,45 @@ func (a *App) renderNewDownloadModal() {
 								s.BorderColor(s.Palette.Border),
 								s.TextColor(s.Palette.Text),
 							)
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-							button.SecondarySM("Browse .torrent...", func() {
-								a.Svc.PickTorrentFiles("Select Torrent File(s)", true, func(paths []string) {
-									cur := strings.TrimSpace(a.NewURLSig.Peek())
-									joined := strings.Join(paths, "\n")
-									if cur != "" {
-										a.NewURLSig.Set(cur + "\n" + joined)
-									} else {
-										a.NewURLSig.Set(joined)
-									}
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Dynamic(func() {
+								expanded := core.ExpandURLPatterns(a.NewURLSig.Get())
+								if len(expanded) > 0 {
+									badge.Pill(fmt.Sprintf(a.Svc.T("modal.add.links_ready"), len(expanded)), badge.ToneAccent)
+								} else {
+									ui.Box()
+								}
+							})
+							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+								button.SecondarySM(a.Svc.T("modal.add.import_txt"), func() {
+									a.Svc.PickURLListFile("Import URL List", func(txt string) {
+										cur := strings.TrimSpace(a.NewURLSig.Peek())
+										if cur != "" {
+											a.NewURLSig.Set(cur + "\n" + txt)
+										} else {
+											a.NewURLSig.Set(txt)
+										}
+									})
+								})
+								button.SecondarySM("Browse .torrent...", func() {
+									a.Svc.PickTorrentFiles("Select Torrent File(s)", true, func(paths []string) {
+										cur := strings.TrimSpace(a.NewURLSig.Peek())
+										joined := strings.Join(paths, "\n")
+										if cur != "" {
+											a.NewURLSig.Set(cur + "\n" + joined)
+										} else {
+											a.NewURLSig.Set(joined)
+										}
+									})
 								})
 							})
 						})
+					})
+				})
+				input.Field(a.Svc.T("modal.add.mirrors_label"), "", "", func() {
+					input.Text(a.NewMirrorsSig, input.TextOptions{
+						Placeholder: a.Svc.T("modal.add.mirrors_placeholder"),
+						Clearable:   true,
 					})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
@@ -197,13 +223,7 @@ func (a *App) renderNewDownloadModal() {
 					Disabled:       noLinks || shaErr != "",
 					DisabledReason: disReason,
 					OnClick: func() {
-						lines := strings.Split(a.NewURLSig.Peek(), "\n")
-						var urls []string
-						for _, ln := range lines {
-							if u := strings.TrimSpace(ln); u != "" {
-								urls = append(urls, u)
-							}
-						}
+						urls := core.ExpandURLPatterns(a.NewURLSig.Peek())
 						if len(urls) == 0 {
 							a.Svc.Toast.Push("Empty Link", "Paste at least one download URL or magnet link", feedback.ToneWarning)
 							return
@@ -213,12 +233,15 @@ func (a *App) renderNewDownloadModal() {
 						for _, u := range urls {
 							fn := ""
 							sha := ""
+							var mirrors []string
 							if len(urls) == 1 {
 								fn = a.NewFileNameSig.Peek()
 								sha = a.NewSHA256Sig.Peek()
+								mirrors = ParseMirrorInput(a.NewMirrorsSig.Peek())
 							}
 							snap, err := a.Svc.Mgr.Submit(core.TaskSpec{
 								URI:            u,
+								Mirrors:        mirrors,
 								SaveDir:        a.NewSaveDirSig.Peek(),
 								FileName:       fn,
 								ExpectedSHA256: sha,
@@ -236,6 +259,7 @@ func (a *App) renderNewDownloadModal() {
 							a.NewURLSig.Set("")
 							a.NewFileNameSig.Set("")
 							a.NewSHA256Sig.Set("")
+							a.NewMirrorsSig.Set("")
 							a.Svc.NewDialogOpen.Set(false)
 							a.Svc.SelectedTaskSig.Set(lastID)
 							a.Svc.RefreshTasks()
