@@ -4,6 +4,7 @@
 package bittorrent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -13,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +27,7 @@ const (
 	udpActionAnnounce    uint32 = 1
 	maxTrackerRespBytes  int64  = 2 * 1024 * 1024
 	defaultListenPort    uint16 = 6881
-	defaultTrackerNumWnt        = 80
+	defaultTrackerNumWnt        = 200
 )
 
 var defaultDHTBootstrapNodes = []string{
@@ -33,6 +35,16 @@ var defaultDHTBootstrapNodes = []string{
 	"dht.transmissionbt.com:6881",
 	"router.utorrent.com:6881",
 	"dht.aelitis.com:6881",
+	"dht.libtorrent.org:25401",
+}
+
+var defaultFallbackTrackers = []string{
+	"udp://tracker.opentrackr.org:1337/announce",
+	"udp://open.stealth.si:80/announce",
+	"udp://tracker.torrent.eu.org:451/announce",
+	"udp://exodus.desync.com:6969/announce",
+	"udp://tracker.tiny-vps.com:6969/announce",
+	"https://tracker.tamersunion.org:443/announce",
 }
 
 // PeerAddr identifies a discovered BitTorrent peer endpoint.
@@ -51,10 +63,10 @@ func (p PeerAddr) Valid() bool {
 	return len(p.IP) > 0 && !p.IP.IsUnspecified() && p.Port > 0
 }
 
-// GeneratePeerID creates a standard 20-byte BitTorrent peer ID with Siphon prefix (-SP0130-).
+// GeneratePeerID creates a standard 20-byte BitTorrent peer ID with Siphon prefix (-SP0150-).
 func GeneratePeerID() [20]byte {
 	var id [20]byte
-	copy(id[:8], "-SP0130-")
+	copy(id[:8], "-SP0150-")
 	_, _ = rand.Read(id[8:])
 	return id
 }
@@ -220,7 +232,7 @@ func announceUDP(ctx context.Context, u *url.URL, infoHash, peerID [20]byte, por
 	if _, err := conn.Write(annReq[:]); err != nil {
 		return nil, err
 	}
-	annResp := make([]byte, 4096)
+	annResp := make([]byte, 8192)
 	n, err = conn.Read(annResp)
 	if err != nil {
 		return nil, err
@@ -238,8 +250,21 @@ func announceUDP(ctx context.Context, u *url.URL, infoHash, peerID [20]byte, por
 	return parseCompactPeersV4(peerBytes), nil
 }
 
-// QueryDHT performs a lightweight BEP-5 Kademlia get_peers lookup across bootstrap routers
-// and up to 1 hop of returned closer nodes, streaming discovered peers to onPeers.
+type dhtCandidate struct {
+	addr string
+	dist [20]byte
+}
+
+func xorDistance(a, b [20]byte) [20]byte {
+	var out [20]byte
+	for i := 0; i < 20; i++ {
+		out[i] = a[i] ^ b[i]
+	}
+	return out
+}
+
+// QueryDHT performs an iterative BEP-5 Kademlia get_peers lookup across bootstrap routers
+// and XOR-closest discovered nodes, streaming discovered peers to onPeers.
 func QueryDHT(ctx context.Context, infoHash [20]byte, onPeers func([]PeerAddr)) {
 	pc, err := net.ListenPacket("udp4", ":0")
 	if err != nil {
@@ -271,22 +296,48 @@ func QueryDHT(ctx context.Context, infoHash [20]byte, onPeers func([]PeerAddr)) 
 		_, _ = pc.WriteTo(queryBytes, raddr)
 	}
 
+	// Query bootstrap routers concurrently so slow DNS on one router never stalls others.
+	var bootWG sync.WaitGroup
 	for _, node := range defaultDHTBootstrapNodes {
 		if ctx.Err() != nil {
-			return
+			break
 		}
-		sendTo(node)
+		bootWG.Add(1)
+		go func(n string) {
+			defer bootWG.Done()
+			sendTo(n)
+		}(node)
 	}
+	bootWG.Wait()
 
-	seenNodes := make(map[string]bool)
-	hopSent := 0
-	buf := make([]byte, 4096)
-	deadline := time.Now().Add(6 * time.Second)
+	seenNodes := make(map[string]bool, 256)
+	var frontier []dhtCandidate
+	const maxDHTQueries = 160
+	queriesSent := 0
+
+	buf := make([]byte, 8192)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
-		_ = pc.SetReadDeadline(deadlineFromCtx(ctx, 1200*time.Millisecond))
+		// Dispatch a batch of closest unqueried nodes from the frontier.
+		if len(frontier) > 0 && queriesSent < maxDHTQueries {
+			sort.Slice(frontier, func(i, j int) bool {
+				return bytes.Compare(frontier[i].dist[:], frontier[j].dist[:]) < 0
+			})
+			batch := min(8, len(frontier))
+			for i := 0; i < batch && queriesSent < maxDHTQueries; i++ {
+				sendTo(frontier[i].addr)
+				queriesSent++
+			}
+			frontier = frontier[batch:]
+		}
+
+		_ = pc.SetReadDeadline(deadlineFromCtx(ctx, 900*time.Millisecond))
 		n, _, rErr := pc.ReadFrom(buf)
 		if rErr != nil {
 			if ne, ok := rErr.(net.Error); ok && ne.Timeout() {
+				if len(frontier) == 0 {
+					continue
+				}
 				continue
 			}
 			return
@@ -314,9 +365,11 @@ func QueryDHT(ctx context.Context, infoHash [20]byte, onPeers func([]PeerAddr)) 
 				onPeers(found)
 			}
 		}
-		if nodesRaw, ok := rMap["nodes"].(string); ok && hopSent < 32 {
+		if nodesRaw, ok := rMap["nodes"].(string); ok && queriesSent < maxDHTQueries {
 			raw := []byte(nodesRaw)
-			for i := 0; i+26 <= len(raw) && hopSent < 32; i += 26 {
+			for i := 0; i+26 <= len(raw); i += 26 {
+				var nid [20]byte
+				copy(nid[:], raw[i:i+20])
 				ip := net.IPv4(raw[i+20], raw[i+21], raw[i+22], raw[i+23])
 				p := binary.BigEndian.Uint16(raw[i+24 : i+26])
 				if p == 0 || ip.IsUnspecified() {
@@ -325,22 +378,56 @@ func QueryDHT(ctx context.Context, infoHash [20]byte, onPeers func([]PeerAddr)) 
 				addr := net.JoinHostPort(ip.String(), strconv.Itoa(int(p)))
 				if !seenNodes[addr] {
 					seenNodes[addr] = true
-					hopSent++
-					sendTo(addr)
+					frontier = append(frontier, dhtCandidate{
+						addr: addr,
+						dist: xorDistance(nid, infoHash),
+					})
 				}
+			}
+			if len(frontier) > 256 {
+				sort.Slice(frontier, func(i, j int) bool {
+					return bytes.Compare(frontier[i].dist[:], frontier[j].dist[:]) < 0
+				})
+				frontier = frontier[:256]
 			}
 		}
 	}
 }
 
-// DiscoverPeers fans out tracker announces and BEP-5 DHT lookups concurrently, streaming peers to onPeers.
-func DiscoverPeers(ctx context.Context, client *http.Client, trackers []string, infoHash, peerID [20]byte, port uint16, left int64, enableDHT bool, onPeers func([]PeerAddr)) {
-	var wg sync.WaitGroup
+func mergeTrackersWithFallbacks(trackers []string) []string {
+	seen := make(map[string]bool, len(trackers)+len(defaultFallbackTrackers))
+	out := make([]string, 0, len(trackers)+len(defaultFallbackTrackers))
+	hasLoopback := false
 	for _, tr := range trackers {
-		trURL := strings.TrimSpace(tr)
-		if trURL == "" {
+		u := strings.TrimSpace(tr)
+		if u == "" || seen[u] {
 			continue
 		}
+		seen[u] = true
+		out = append(out, u)
+		if parsed, err := url.Parse(u); err == nil {
+			h := parsed.Hostname()
+			if h == "127.0.0.1" || h == "localhost" || h == "::1" {
+				hasLoopback = true
+			}
+		}
+	}
+	if !hasLoopback {
+		for _, fb := range defaultFallbackTrackers {
+			if !seen[fb] {
+				seen[fb] = true
+				out = append(out, fb)
+			}
+		}
+	}
+	return out
+}
+
+// DiscoverPeers fans out tracker announces and BEP-5 DHT lookups concurrently, streaming peers to onPeers.
+func DiscoverPeers(ctx context.Context, client *http.Client, trackers []string, infoHash, peerID [20]byte, port uint16, left int64, enableDHT bool, onPeers func([]PeerAddr)) {
+	allTrackers := mergeTrackersWithFallbacks(trackers)
+	var wg sync.WaitGroup
+	for _, tr := range allTrackers {
 		wg.Add(1)
 		go func(u string) {
 			defer wg.Done()
@@ -348,7 +435,7 @@ func DiscoverPeers(ctx context.Context, client *http.Client, trackers []string, 
 			if err == nil && len(peers) > 0 && onPeers != nil {
 				onPeers(peers)
 			}
-		}(trURL)
+		}(tr)
 	}
 	if enableDHT {
 		wg.Add(1)

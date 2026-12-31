@@ -4,6 +4,7 @@
 package bittorrent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha1"
@@ -17,11 +18,17 @@ import (
 )
 
 const (
-	btProtocolString = "BitTorrent protocol"
-	btBlockSize      = 16384 // Standard 16 KiB BitTorrent wire block size
-	btMetaChunkSize  = 16384 // BEP-9 ut_metadata piece size
-	maxWireMsgBytes  = 4 * 1024 * 1024
-	maxMetaSizeBytes = 16 * 1024 * 1024
+	btProtocolString  = "BitTorrent protocol"
+	btBlockSize       = 16384 // Standard 16 KiB BitTorrent wire block size
+	btMetaChunkSize   = 16384 // BEP-9 ut_metadata piece size
+	maxWireMsgBytes   = 4 * 1024 * 1024
+	maxMetaSizeBytes  = 16 * 1024 * 1024
+	defaultPeerReqq   = 128
+	maxPeerReqq       = 256
+	peerDialTimeout   = 3500 * time.Millisecond
+	peerHSDeadline    = 5 * time.Second
+	peerReadBufBytes  = 256 * 1024
+	peerWriteBufBytes = 64 * 1024
 )
 
 const (
@@ -34,21 +41,28 @@ const (
 	msgRequest       byte = 6
 	msgPiece         byte = 7
 	msgCancel        byte = 8
+	msgSuggestPiece  byte = 13
 	msgHaveAll       byte = 14
 	msgHaveNone      byte = 15
+	msgRejectRequest byte = 16
+	msgAllowedFast   byte = 17
 	msgExtended      byte = 20
 
 	localExtMetadataID byte = 1
 	localExtPEXID      byte = 2
 )
 
-// PeerConn wraps a single TCP BitTorrent peer wire connection with BEP-10 extension support.
+// PeerConn wraps a single buffered TCP BitTorrent peer wire connection with BEP-6 and BEP-10 support.
 type PeerConn struct {
-	conn       net.Conn
-	addr       PeerAddr
-	infoHash   [20]byte
-	remoteID   [20]byte
-	supportsEx bool
+	conn         net.Conn
+	br           *bufio.Reader
+	bw           *bufio.Writer
+	readScratch  []byte
+	addr         PeerAddr
+	infoHash     [20]byte
+	remoteID     [20]byte
+	supportsEx   bool
+	supportsFast bool
 
 	writeMu      sync.Mutex
 	choked       bool
@@ -56,21 +70,31 @@ type PeerConn struct {
 	bitfield     []byte
 	peerMetaID   byte
 	peerPEXID    byte
+	peerReqq     int
 	metadataSize int
 }
 
-// DialPeer performs a TCP dial and BEP-3 BitTorrent handshake with addr.
+// DialPeer performs a TCP dial and BEP-3/BEP-6/BEP-10 BitTorrent handshake with addr.
 func DialPeer(ctx context.Context, addr PeerAddr, infoHash, peerID [20]byte) (*PeerConn, error) {
-	dialer := net.Dialer{Timeout: 5 * time.Second}
+	dialer := net.Dialer{Timeout: peerDialTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", addr.Key())
 	if err != nil {
 		return nil, err
 	}
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+		_ = tc.SetReadBuffer(512 * 1024)
+		_ = tc.SetWriteBuffer(128 * 1024)
+	}
 	pc := &PeerConn{
-		conn:     conn,
-		addr:     addr,
-		infoHash: infoHash,
-		choked:   true,
+		conn:        conn,
+		br:          bufio.NewReaderSize(conn, peerReadBufBytes),
+		bw:          bufio.NewWriterSize(conn, peerWriteBufBytes),
+		readScratch: make([]byte, btBlockSize+64),
+		addr:        addr,
+		infoHash:    infoHash,
+		choked:      true,
+		peerReqq:    defaultPeerReqq,
 	}
 	if err := pc.handshake(ctx, peerID); err != nil {
 		_ = conn.Close()
@@ -95,15 +119,16 @@ func (p *PeerConn) handshake(ctx context.Context, peerID [20]byte) error {
 	hs[0] = byte(len(btProtocolString))
 	copy(hs[1:20], btProtocolString)
 	hs[25] |= 0x10 // BEP-10 Extension Protocol bit
+	hs[27] |= 0x04 // BEP-6 Fast Extension bit
 	copy(hs[28:48], p.infoHash[:])
 	copy(hs[48:68], peerID[:])
 
-	_ = p.conn.SetDeadline(deadlineFromCtx(ctx, 6*time.Second))
+	_ = p.conn.SetDeadline(deadlineFromCtx(ctx, peerHSDeadline))
 	if _, err := p.conn.Write(hs[:]); err != nil {
 		return err
 	}
 	var resp [68]byte
-	if _, err := io.ReadFull(p.conn, resp[:]); err != nil {
+	if _, err := io.ReadFull(p.br, resp[:]); err != nil {
 		return err
 	}
 	if resp[0] != byte(len(btProtocolString)) || string(resp[1:20]) != btProtocolString {
@@ -113,27 +138,73 @@ func (p *PeerConn) handshake(ctx context.Context, peerID [20]byte) error {
 		return errors.New("bittorrent: peer info-hash mismatch")
 	}
 	p.supportsEx = (resp[25] & 0x10) != 0
+	p.supportsFast = (resp[27] & 0x04) != 0
 	copy(p.remoteID[:], resp[48:68])
 	_ = p.conn.SetDeadline(time.Time{})
+	return nil
+}
+
+func (p *PeerConn) writeMsgLocked(id byte, payload []byte) error {
+	var hdr [5]byte
+	binary.BigEndian.PutUint32(hdr[0:4], uint32(1+len(payload)))
+	hdr[4] = id
+	if _, err := p.bw.Write(hdr[:]); err != nil {
+		return err
+	}
+	if len(payload) > 0 {
+		if _, err := p.bw.Write(payload); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 func (p *PeerConn) sendMessage(id byte, payload []byte) error {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
-	_ = p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	var hdr [5]byte
-	binary.BigEndian.PutUint32(hdr[0:4], uint32(1+len(payload)))
-	hdr[4] = id
-	if _, err := p.conn.Write(hdr[:]); err != nil {
+	_ = p.conn.SetWriteDeadline(time.Now().Add(8 * time.Second))
+	if err := p.writeMsgLocked(id, payload); err != nil {
 		return err
 	}
-	if len(payload) > 0 {
-		if _, err := p.conn.Write(payload); err != nil {
-			return err
-		}
+	return p.bw.Flush()
+}
+
+// queueRequest buffers a BEP-3 Request message without flushing immediately;
+// callers must invoke flush() after queueing a batch of requests.
+func (p *PeerConn) queueRequest(pieceIdx, begin, length uint32) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	var buf [17]byte
+	binary.BigEndian.PutUint32(buf[0:4], 13)
+	buf[4] = msgRequest
+	binary.BigEndian.PutUint32(buf[5:9], pieceIdx)
+	binary.BigEndian.PutUint32(buf[9:13], begin)
+	binary.BigEndian.PutUint32(buf[13:17], length)
+	_, err := p.bw.Write(buf[:])
+	return err
+}
+
+func (p *PeerConn) queueCancel(pieceIdx, begin, length uint32) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	var buf [17]byte
+	binary.BigEndian.PutUint32(buf[0:4], 13)
+	buf[4] = msgCancel
+	binary.BigEndian.PutUint32(buf[5:9], pieceIdx)
+	binary.BigEndian.PutUint32(buf[9:13], begin)
+	binary.BigEndian.PutUint32(buf[13:17], length)
+	_, err := p.bw.Write(buf[:])
+	return err
+}
+
+func (p *PeerConn) flush() error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	if p.bw.Buffered() == 0 {
+		return nil
 	}
-	return nil
+	_ = p.conn.SetWriteDeadline(time.Now().Add(8 * time.Second))
+	return p.bw.Flush()
 }
 
 func (p *PeerConn) sendExtendedHandshake() error {
@@ -142,7 +213,8 @@ func (p *PeerConn) sendExtendedHandshake() error {
 			"ut_metadata": int(localExtMetadataID),
 			"ut_pex":      int(localExtPEXID),
 		},
-		"v": "Siphon 0.1",
+		"reqq": maxPeerReqq,
+		"v":    "Siphon 0.1",
 	})
 	if err != nil {
 		return err
@@ -157,12 +229,10 @@ func (p *PeerConn) sendInterested() error {
 	return p.sendMessage(msgInterested, nil)
 }
 
-func (p *PeerConn) sendRequest(pieceIdx, begin, length uint32) error {
-	var payload [12]byte
-	binary.BigEndian.PutUint32(payload[0:4], pieceIdx)
-	binary.BigEndian.PutUint32(payload[4:8], begin)
-	binary.BigEndian.PutUint32(payload[8:12], length)
-	return p.sendMessage(msgRequest, payload[:])
+func (p *PeerConn) sendHave(pieceIdx uint32) error {
+	var payload [4]byte
+	binary.BigEndian.PutUint32(payload[:], pieceIdx)
+	return p.sendMessage(msgHave, payload[:])
 }
 
 func (p *PeerConn) sendMetadataRequest(piece int) error {
@@ -188,10 +258,11 @@ type wireMsg struct {
 	payload   []byte
 }
 
+// readMessage reads the next framed peer wire message into p.readScratch (valid until the next readMessage call).
 func (p *PeerConn) readMessage(ctx context.Context, timeout time.Duration) (wireMsg, error) {
 	_ = p.conn.SetReadDeadline(deadlineFromCtx(ctx, timeout))
 	var lenBuf [4]byte
-	if _, err := io.ReadFull(p.conn, lenBuf[:]); err != nil {
+	if _, err := io.ReadFull(p.br, lenBuf[:]); err != nil {
 		return wireMsg{}, err
 	}
 	n := binary.BigEndian.Uint32(lenBuf[:])
@@ -201,8 +272,11 @@ func (p *PeerConn) readMessage(ctx context.Context, timeout time.Duration) (wire
 	if n > maxWireMsgBytes {
 		return wireMsg{}, fmt.Errorf("bittorrent: oversized wire message %d", n)
 	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(p.conn, buf); err != nil {
+	if int(n) > cap(p.readScratch) {
+		p.readScratch = make([]byte, n)
+	}
+	buf := p.readScratch[:n]
+	if _, err := io.ReadFull(p.br, buf); err != nil {
 		return wireMsg{}, err
 	}
 	return wireMsg{
@@ -258,6 +332,9 @@ func (p *PeerConn) handleExtended(payload []byte, onPEX func([]PeerAddr)) (gotEx
 		}
 		if ms, ok := root["metadata_size"].(int64); ok && ms > 0 && ms <= maxMetaSizeBytes {
 			p.metadataSize = int(ms)
+		}
+		if rq, ok := root["reqq"].(int64); ok && rq >= 16 {
+			p.peerReqq = min(maxPeerReqq, int(rq))
 		}
 		if mMap, ok := root["m"].(map[string]any); ok {
 			if id, ok := mMap["ut_metadata"].(int64); ok && id > 0 && id <= 255 {

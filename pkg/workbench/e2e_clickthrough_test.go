@@ -176,6 +176,7 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 		for time.Now().Before(deadline) {
 			tester.Advance(40 * time.Millisecond)
 			if cond() {
+				tester.Frame()
 				return
 			}
 			time.Sleep(15 * time.Millisecond)

@@ -345,3 +345,152 @@ func serveMockSeeder(c net.Conn, infoHash [20]byte, infoRaw, fullPayload []byte,
 		}
 	}
 }
+
+func TestMagnetSwarmHighThroughputAndChokedPeers(t *testing.T) {
+	// 4 MiB payload across 16 x 256 KiB pieces to exercise multi-piece pipelining & async commit pool.
+	const pieceLen = 256 * 1024
+	const numPieces = 16
+	payload := make([]byte, pieceLen*numPieces)
+	_, _ = rand.Read(payload)
+
+	var piecesHashes bytes.Buffer
+	for i := 0; i < numPieces; i++ {
+		h := sha1.Sum(payload[i*pieceLen : (i+1)*pieceLen])
+		piecesHashes.Write(h[:])
+	}
+	infoDict := map[string]any{
+		"name":         "fast-payload.bin",
+		"piece length": int64(pieceLen),
+		"length":       int64(len(payload)),
+		"pieces":       piecesHashes.String(),
+	}
+	infoRaw, err := bittorrent.EncodeBencode(infoDict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoHash := sha1.Sum(infoRaw)
+	infoHashHex := hex.EncodeToString(infoHash[:])
+
+	// Start 2 fast seeders + 4 permanently choked peers that only send keep-alives.
+	var compactPeers []byte
+	addCompact := func(addr *net.TCPAddr) {
+		var b [6]byte
+		copy(b[0:4], addr.IP.To4())
+		binary.BigEndian.PutUint16(b[4:6], uint16(addr.Port))
+		compactPeers = append(compactPeers, b[:]...)
+	}
+
+	for i := 0; i < 4; i++ {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		addCompact(ln.Addr().(*net.TCPAddr))
+		go func(l net.Listener) {
+			for {
+				c, aErr := l.Accept()
+				if aErr != nil {
+					return
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					var hs [68]byte
+					if _, err := io.ReadFull(conn, hs[:]); err != nil {
+						return
+					}
+					var respHS [68]byte
+					respHS[0] = 19
+					copy(respHS[1:20], "BitTorrent protocol")
+					copy(respHS[28:48], infoHash[:])
+					copy(respHS[48:68], "-CHOKED0000000000001")
+					_, _ = conn.Write(respHS[:])
+					// Stay choked forever, periodically sending keep-alive.
+					var ka [4]byte
+					for range 5 {
+						time.Sleep(500 * time.Millisecond)
+						if _, err := conn.Write(ka[:]); err != nil {
+							return
+						}
+					}
+				}(c)
+			}
+		}(ln)
+	}
+
+	for i := 0; i < 2; i++ {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		addCompact(ln.Addr().(*net.TCPAddr))
+		go func(l net.Listener) {
+			for {
+				c, aErr := l.Accept()
+				if aErr != nil {
+					return
+				}
+				go serveMockSeeder(c, infoHash, infoRaw, payload, pieceLen, numPieces)
+			}
+		}(ln)
+	}
+
+	httpTracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("left") == "0" {
+			t.Errorf("tracker announce sent left=0 for incomplete magnet download")
+		}
+		resp, _ := bittorrent.EncodeBencode(map[string]any{
+			"interval": int64(60),
+			"peers":    string(compactPeers),
+		})
+		_, _ = w.Write(resp)
+	}))
+	defer httpTracker.Close()
+
+	tmp := t.TempDir()
+	dlDir := filepath.Join(tmp, "downloads")
+	vault, err := authvault.NewVault(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := core.NewManager(filepath.Join(tmp, "store"), dlDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	}()
+	mgr.RegisterDriver(bittorrent.NewDriver(vault))
+
+	// Magnet link intentionally omits &xl= to verify non-zero left sentinel on tracker announce.
+	magnetURI := fmt.Sprintf("magnet:?xt=urn:btih:%s&dn=fast-payload.bin&tr=%s",
+		infoHashHex,
+		url.QueryEscape(httpTracker.URL+"/announce"),
+	)
+	start := time.Now()
+	snap, err := mgr.Submit(core.TaskSpec{URI: magnetURI, MaxConnections: 8})
+	if err != nil {
+		t.Fatalf("Submit failed: %v", err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, ok := mgr.Get(snap.Spec.ID)
+		if ok && cur.State == core.StateCompleted {
+			el := time.Since(start)
+			t.Logf("4 MiB magnet swarm completed in %v (%.1f MB/s)", el, float64(len(payload))/(1024*1024)/el.Seconds())
+			got, rErr := os.ReadFile(filepath.Join(dlDir, "fast-payload.bin"))
+			if rErr != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("payload mismatch: err=%v len=%d want=%d", rErr, len(got), len(payload))
+			}
+			return
+		}
+		if ok && cur.State == core.StateFailed {
+			t.Fatalf("download failed: %s", cur.ErrorMsg)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for 4 MiB magnet swarm completion")
+}
