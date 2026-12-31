@@ -81,6 +81,11 @@ func TestQueueConcurrencySchedulerAndAutoCategory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	})
 	drv := newGatedTestDriver()
 	mgr.RegisterDriver(drv)
 	mgr.SetMaxActiveTasks(2)
