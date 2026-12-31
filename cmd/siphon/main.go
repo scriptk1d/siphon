@@ -252,6 +252,10 @@ func runWorkbenchGUI(startupArgs []string) error {
 	}
 	app.OnRequestQuit = quitApp
 
+	if workbench.SharpWindowGTKCSS != "" {
+		_ = desktop.Theme.SetGTKCSS(workbench.SharpWindowGTKCSS)
+	}
+
 	desktop.App.WhenReady(func() {
 		appicon.BootstrapAppIcon()
 
@@ -333,6 +337,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 			Page:              zoom.BuildPageOptions(false),
 			Content:           ui.View(app.RenderRoot),
 		})
+		workbench.EnforceNativeSquareCorners(win)
 		app.NativeWin = win
 		if ipcSrv != nil {
 			ipcSrv.SetActivateHandler(func(payload ipc.ActivatePayload) {

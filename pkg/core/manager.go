@@ -33,6 +33,7 @@ const speedHistoryLen = 48
 type Manager struct {
 	mu           sync.RWMutex
 	saveMu       sync.Mutex
+	wg           sync.WaitGroup
 	storeDir     string
 	defaultDir   string
 	maxActive    int
@@ -270,7 +271,9 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 	spec := mt.snap.Spec
 	rep := &taskReporter{mgr: m, id: spec.ID}
 
+	m.wg.Add(1)
 	go func() {
+		defer m.wg.Done()
 		defer close(doneCh)
 		err := drv.Execute(ctx, spec, rep)
 		m.mu.Lock()
@@ -538,7 +541,6 @@ func (m *Manager) ClearCompleted() int {
 // Shutdown gracefully pauses all active tasks, flushes checkpoints, and saves queue state.
 func (m *Manager) Shutdown(ctx context.Context) {
 	m.mu.Lock()
-	var waits []chan struct{}
 	for _, mt := range m.tasks {
 		if mt.cancel != nil {
 			mt.snap.State = StatePaused
@@ -546,21 +548,20 @@ func (m *Manager) Shutdown(ctx context.Context) {
 			mt.snap.ActiveWorkers = 0
 			mt.cancel()
 			mt.cancel = nil
-			if mt.doneCh != nil {
-				waits = append(waits, mt.doneCh)
-			}
 		}
 	}
 	m.mu.Unlock()
-	m.saveState()
 
-	for _, ch := range waits {
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return
-		}
+	allDone := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(allDone)
+	}()
+	select {
+	case <-allDone:
+	case <-ctx.Done():
 	}
+	m.saveState()
 }
 
 // List returns all tasks ordered newest-first.

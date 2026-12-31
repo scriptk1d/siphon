@@ -184,6 +184,11 @@ func TestChaos_TC02_RemoteMutationDuringPauseMustNotSplice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	})
 	mgr.RegisterDriver(NewDriver(nil, 128*1024))
 
 	snap, err := mgr.Submit(core.TaskSpec{URI: srv.URL + "/mutating.bin", MaxConnections: 4})
@@ -305,6 +310,11 @@ func TestChaos_TC05_RapidLifecycleRaceAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	})
 	mgr.RegisterDriver(NewDriver(nil, 128*1024))
 
 	snap, err := mgr.Submit(core.TaskSpec{URI: srv.URL + "/race.bin", MaxConnections: 8})
@@ -402,6 +412,11 @@ func TestChaos_TC07_QueueSchedulerOutOfOrderMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	})
 	mgr.RegisterDriver(NewDriver(nil, 128*1024))
 	mgr.SetMaxActiveTasks(1)
 
