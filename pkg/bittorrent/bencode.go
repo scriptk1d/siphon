@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -423,4 +424,101 @@ func containsStr(list []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// DecodeInfoHashV1 converts a 40-char hex or 32-char base32 BTv1 info-hash string into raw 20 bytes.
+func DecodeInfoHashV1(hash string) ([20]byte, error) {
+	var out [20]byte
+	h := strings.TrimSpace(hash)
+	switch len(h) {
+	case 40:
+		b, err := hex.DecodeString(h)
+		if err != nil || len(b) != 20 {
+			return out, errors.New("bittorrent: invalid hex info-hash")
+		}
+		copy(out[:], b)
+		return out, nil
+	case 32:
+		b, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(h))
+		if err != nil || len(b) != 20 {
+			return out, errors.New("bittorrent: invalid base32 info-hash")
+		}
+		copy(out[:], b)
+		return out, nil
+	default:
+		return out, fmt.Errorf("bittorrent: unsupported info-hash length %d", len(h))
+	}
+}
+
+// InspectInfoBytes parses a raw bencoded info dictionary (such as one fetched via BEP-9 ut_metadata)
+// into a complete MetainfoSummary with exact SHA-1/SHA-256 info-hashes, files, and piece hashes.
+func InspectInfoBytes(infoRaw []byte) (MetainfoSummary, error) {
+	val, _, _, _, err := decodeAt(infoRaw, 0, 0, false)
+	if err != nil {
+		return MetainfoSummary{}, err
+	}
+	infoMap, ok := val.(map[string]any)
+	if !ok {
+		return MetainfoSummary{}, errors.New("bittorrent: metadata payload is not a dictionary")
+	}
+	s1 := sha1.Sum(infoRaw)
+	s2 := sha256.Sum256(infoRaw)
+	safeName := core.SanitizeFileName(strField(infoMap, "name"), "torrent-bundle")
+	meta := MetainfoSummary{
+		Name:       safeName,
+		InfoHashV1: hex.EncodeToString(s1[:]),
+		InfoHashV2: hex.EncodeToString(s2[:]),
+	}
+	if pl, ok := infoMap["piece length"].(int64); ok && pl > 0 {
+		meta.PieceLength = pl
+	}
+	if piecesRaw, ok := infoMap["pieces"].(string); ok && len(piecesRaw)%20 == 0 {
+		meta.PieceCount = len(piecesRaw) / 20
+		meta.PieceSHA1 = make([][20]byte, meta.PieceCount)
+		for i := 0; i < meta.PieceCount; i++ {
+			copy(meta.PieceSHA1[i][:], piecesRaw[i*20:(i+1)*20])
+		}
+	}
+	if length, ok := infoMap["length"].(int64); ok && length >= 0 {
+		meta.TotalBytes = length
+		meta.Files = []TorrentFileEntry{{
+			Index:    0,
+			Path:     meta.Name,
+			Length:   length,
+			Selected: true,
+		}}
+	} else if filesList, ok := infoMap["files"].([]any); ok {
+		meta.Files = make([]TorrentFileEntry, 0, len(filesList))
+		for idx, item := range filesList {
+			fMap, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			fLen, _ := fMap["length"].(int64)
+			if fLen < 0 {
+				return MetainfoSummary{}, errors.New("bittorrent: negative file length in metainfo")
+			}
+			pList, _ := fMap["path"].([]any)
+			if len(pList) == 0 {
+				return MetainfoSummary{}, errors.New("bittorrent: empty file path in metainfo")
+			}
+			parts := make([]string, 0, len(pList))
+			for _, seg := range pList {
+				ps, _ := seg.(string)
+				trimmed := strings.TrimSpace(ps)
+				if trimmed == "" || trimmed == "." || trimmed == ".." || strings.ContainsAny(trimmed, `/\`) {
+					return MetainfoSummary{}, fmt.Errorf("bittorrent: unsafe path component %q in metainfo", ps)
+				}
+				parts = append(parts, core.SanitizeFileName(trimmed, "part"))
+			}
+			meta.TotalBytes += fLen
+			meta.Files = append(meta.Files, TorrentFileEntry{
+				Index:    idx,
+				Path:     strings.Join(parts, "/"),
+				Length:   fLen,
+				Selected: true,
+			})
+		}
+	}
+	return meta, nil
 }

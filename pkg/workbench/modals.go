@@ -6,6 +6,7 @@ package workbench
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -224,28 +225,73 @@ func (a *App) renderNewDownloadModal() {
 	})
 }
 
+func (a *App) initUpdaterController() {
+	if a.UpdateCtrl == nil {
+		return
+	}
+	a.UpdateCtrl.OnRestartReady = func(res updater.ApplyResult) {
+		a.handleUpdateRestartReady(res)
+	}
+}
+
+// OpenAboutAndCheckUpdates opens the About & Software Updates modal and triggers a fresh check if idle.
+func (a *App) OpenAboutAndCheckUpdates() {
+	a.Svc.AboutDialogOpen.Set(true)
+	if a.UpdateCtrl != nil && !a.UpdateCtrl.Checking.Peek() && a.UpdateCtrl.Result.Peek().Status == updater.StatusIdle {
+		a.UpdateCtrl.CheckAsync()
+	}
+}
+
+func (a *App) handleUpdateRestartReady(res updater.ApplyResult) {
+	if res.ExternalAsync {
+		summary := strings.TrimSpace(res.Summary)
+		if summary == "" {
+			summary = "External installer launched"
+		}
+		a.Svc.Toast.Push("Update Installer Ready", summary, feedback.ToneSuccess)
+		return
+	}
+	a.Svc.Toast.Push("Update Installed", "Restarting Siphon to finish applying the update...", feedback.ToneSuccess)
+	go func() {
+		sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		a.Svc.Mgr.Shutdown(sCtx)
+		sCancel()
+		if strings.TrimSpace(res.RelaunchBin) != "" {
+			_ = updater.SpawnDetachedRelaunchAfterPIDExit(os.Getpid(), res.RelaunchBin, res.RelaunchArgs)
+		}
+		if a.OnRequestQuit != nil {
+			a.OnRequestQuit()
+		}
+	}()
+}
+
 func (a *App) renderAboutModal() {
 	dialog.Render(dialog.Config{
 		Open:     a.Svc.AboutDialogOpen,
 		Title:    "About Siphon",
 		Subtitle: "High-Speed Multi-Protocol Download & Offline Website Workbench",
-		Width:    460,
+		Width:    560,
 		Body: func() {
-			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(6, 0)).Children(func() {
-				if bmp := appicon.Bitmap64(); bmp != nil {
-					ui.Image(bmp).Style(s.Width(64), s.Height(64))
-				}
-				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text("Siphon").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-					badge.Pill("v"+updater.AppVersion, badge.ToneAccent)
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(4, 0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
+					if bmp := appicon.Bitmap64(); bmp != nil {
+						ui.Image(bmp).Style(s.Width(52), s.Height(52), s.Shrink(0))
+					}
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(4)).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Text("Siphon").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+							badge.Pill("v"+updater.AppVersion, badge.ToneAccent)
+						})
+						ui.Text("Fast multi-connection downloads, magnet & torrent swarms, signed-in browser capture, and complete offline website archiving.").
+							Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
+						ui.Text(updater.AppCopyright+" · "+updater.AppLicenseName).
+							Style(s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.TextMuted))
+					})
 				})
-				ui.Text("Fast multi-connection downloads, magnet & torrent swarms, signed-in browser capture, and complete offline website archiving.").
-					Style(s.FontSize(11.5), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
-				ui.Text(updater.AppCopyright+" · "+updater.AppLicenseName).
-					Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 
-				ui.Dynamic(func() {
-					ui.Text(a.UpdateNoteSig.Get()).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Accent))
+				updater.RenderCard(a.UpdateCtrl, updater.CardOptions{
+					Title:          "Software Updates",
+					MaxNotesHeight: 150,
 				})
 			})
 		},
@@ -254,22 +300,14 @@ func (a *App) renderAboutModal() {
 				a.Svc.AboutDialogOpen.Set(false)
 				a.ReplayStartupSplash()
 			})
-			button.Secondary("Check Updates", func() {
-				a.UpdateNoteSig.Set("Checking GitHub Releases...")
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-					defer cancel()
-					res := updater.CheckLatest(ctx, updater.AppVersion)
-					msg := "Up to date (v" + updater.AppVersion + ")"
-					if res.Status == updater.StatusUpdateAvailable {
-						msg = "New update available: v" + res.LatestVersion
-					} else if res.Status == updater.StatusNoReleaseYet {
-						msg = "Running latest build v" + updater.AppVersion
+			button.Secondary("Open Releases", func() {
+				url := updater.DefaultReleasesURL
+				if a.UpdateCtrl != nil {
+					if htmlURL := strings.TrimSpace(a.UpdateCtrl.Result.Peek().HTMLURL); htmlURL != "" {
+						url = htmlURL
 					}
-					a.Svc.EnqueueUI(func() {
-						a.UpdateNoteSig.Set(msg)
-					})
-				}()
+				}
+				_ = updater.OpenURL(url)
 			})
 			button.Primary("Close", func() { a.Svc.AboutDialogOpen.Set(false) })
 		},

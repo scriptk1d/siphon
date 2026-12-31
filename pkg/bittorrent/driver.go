@@ -99,10 +99,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		rep.SetResolvedTarget(meta.Name, destPath, meta.TotalBytes, true)
 	}
 	if len(meta.WebSeeds) == 0 {
-		if rep != nil {
-			rep.SetState(core.StateProbing, fmt.Sprintf("Searching peers for %s (%d trackers)", meta.InfoHashV1, len(meta.Trackers)))
-		}
-		return errors.New("bittorrent: no active peers or BEP-19 WebSeeds reachable in isolated environment")
+		return d.executeSwarm(ctx, spec, meta, rep)
 	}
 
 	if err := os.MkdirAll(spec.SaveDir, 0o755); err != nil {

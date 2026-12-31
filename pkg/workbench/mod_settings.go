@@ -4,10 +4,8 @@
 package workbench
 
 import (
-	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/scriptk1d/nothing/badge"
 	"github.com/scriptk1d/nothing/button"
@@ -277,38 +275,20 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 						})
 					})
 
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(8, 0, 0, 0)).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(6, 0, 0, 0)).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
 							if bmp := appicon.Bitmap64(); bmp != nil {
-								ui.Image(bmp).Style(s.Width(40), s.Height(40))
+								ui.Image(bmp).Style(s.Width(32), s.Height(32))
 							}
-							ui.Column().Style(s.Gap(2)).Children(func() {
-								ui.Text("Siphon · "+updater.AppCopyright+" · "+updater.AppLicenseName).
-									Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-								ui.Dynamic(func() {
-									ui.Text(a.UpdateNoteSig.Get()).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Accent))
-								})
-							})
+							ui.Text("Siphon · "+updater.AppCopyright+" · "+updater.AppLicenseName).
+								Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 						})
-						button.PrimarySM("Check Updates", func() {
-							a.UpdateNoteSig.Set("Checking for updates...")
-							sv.dialogActive.Add(1)
-							go func() {
-								defer sv.dialogActive.Add(-1)
-								ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-								defer cancel()
-								res := updater.CheckLatest(ctx, updater.AppVersion)
-								msg := "Up to date (v" + updater.AppVersion + ")"
-								if res.Status == updater.StatusUpdateAvailable {
-									msg = "New update available: v" + res.LatestVersion
-								} else if res.Status == updater.StatusNoReleaseYet {
-									msg = "Running latest build v" + updater.AppVersion
-								}
-								sv.EnqueueUI(func() {
-									a.UpdateNoteSig.Set(msg)
-								})
-							}()
-						})
+						button.SecondarySM("Open Releases", func() { _ = updater.OpenURL(updater.DefaultReleasesURL) })
+					})
+
+					updater.RenderCard(a.UpdateCtrl, updater.CardOptions{
+						Title:          "Software Updates",
+						MaxNotesHeight: 160,
 					})
 				})
 			})

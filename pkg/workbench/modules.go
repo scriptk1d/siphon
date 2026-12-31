@@ -337,7 +337,7 @@ type App struct {
 	NewSaveDirSig  *ui.Signal[string]
 	NewSHA256Sig   *ui.Signal[string]
 	NewConnSig     *ui.Signal[int]
-	UpdateNoteSig  *ui.Signal[string]
+	UpdateCtrl     *updater.Controller
 
 	// System Tray & Startup preferences
 	MinimizeToTraySig *ui.Signal[bool]
@@ -439,12 +439,13 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 		NewSaveDirSig:          ui.NewSignal(mgr.DefaultSaveDir()),
 		NewSHA256Sig:           ui.NewSignal(""),
 		NewConnSig:             ui.NewSignal(8),
-		UpdateNoteSig:          ui.NewSignal("Current version v" + updater.AppVersion + " is ready."),
+		UpdateCtrl:             updater.NewSiphonController(updater.AppVersion),
 		MinimizeToTraySig:      ui.NewSignal(true),
 		LaunchAtLoginSig:       ui.NewSignal(false),
 		StartSilentSig:         ui.NewSignal(false),
 	}
 	sv.AppRef = app
+	app.initUpdaterController()
 
 	cfg := app.loadAppearance()
 	app.lastDarkTheme = fallbackStr(cfg.LastDarkID, "Siphon Midnight")
@@ -731,7 +732,7 @@ func (a *App) RenderRoot() {
 						Populate: func(m *ui.Menu) {
 							m.Item("Replay Launch Animation").OnClick(func() { a.ReplayStartupSplash() })
 							m.Item("Settings...").OnClick(func() { a.SwitchWorkspace(TabSettings) })
-							m.Item("About Siphon & Check Updates...").OnClick(func() { a.Svc.AboutDialogOpen.Set(true) })
+							m.Item("About Siphon & Check Updates...").OnClick(func() { a.OpenAboutAndCheckUpdates() })
 						},
 					},
 				},
@@ -816,18 +817,21 @@ func (a *App) RenderRoot() {
 			).Children(func() {
 				a.renderSlimPrimaryRail()
 
-				ui.Box().Style(
+				ui.Column().Style(
 					s.Width(0),
 					s.Grow(1),
 					s.Height(s.Fill),
 					s.MinWidth(0),
 				).Children(func() {
-					wb.RenderShell(a.Kernel, wb.ShellOptions{
-						FillHeight:  true,
-						HideTopBar:  true,
-						LeftWidth:   220,
-						BottomH:     154,
-						WelcomeText: "Choose a view on the left rail or click + Add Task to begin.",
+					updater.RenderBanner(a.UpdateCtrl, func() { a.Svc.AboutDialogOpen.Set(true) })
+					ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(1), s.MinHeight(0)).Children(func() {
+						wb.RenderShell(a.Kernel, wb.ShellOptions{
+							FillHeight:  true,
+							HideTopBar:  true,
+							LeftWidth:   220,
+							BottomH:     154,
+							WelcomeText: "Choose a view on the left rail or click + Add Task to begin.",
+						})
 					})
 				})
 			})

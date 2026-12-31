@@ -22,7 +22,7 @@ import (
 )
 
 // AppVersion is the current Siphon semantic version (overridable at build time via -ldflags -X).
-var AppVersion = "0.1.3"
+var AppVersion = "0.1.4"
 
 const (
 	AppName           = "Siphon"
@@ -68,6 +68,8 @@ type (
 	ApplyResult      = nupdater.ApplyResult
 	ParsedChangelog  = nupdater.ParsedChangelog
 	ChangelogItem    = nupdater.ChangelogItem
+	Controller       = nupdater.Controller
+	CardOptions      = nupdater.CardOptions
 )
 
 const (
@@ -124,6 +126,120 @@ func SpawnDetachedRelaunchAfterPIDExit(pid int, binPath string, args []string) e
 }
 func VerifyManifestEd25519(manifestBytes, sigPayload []byte, pubKeyHex string) error {
 	return nupdater.VerifyManifestEd25519(manifestBytes, sigPayload, pubKeyHex)
+}
+func NewController(currentVersion string, cfg Config) *Controller {
+	return nupdater.NewController(currentVersion, cfg)
+}
+func RenderCard(ctrl *Controller, opts CardOptions) {
+	nupdater.RenderCard(ctrl, opts)
+}
+func RenderBanner(ctrl *Controller, onOpenDetails func()) {
+	nupdater.RenderBanner(ctrl, onOpenDetails)
+}
+func ApplyUpdate(ctx context.Context, dl DownloadedUpdate, opts ApplyOptions) (ApplyResult, error) {
+	return nupdater.ApplyUpdate(ctx, dl, opts)
+}
+func HasInstalledBinaryChangedSinceStartup() (bool, string) {
+	return nupdater.HasInstalledBinaryChangedSinceStartup()
+}
+
+// DefaultConfig returns the standard Siphon GitHub Releases updater configuration.
+func DefaultConfig() Config {
+	return Config{
+		Owner:         DefaultOwner,
+		Repo:          DefaultRepo,
+		AppName:       AppName,
+		BinaryName:    DefaultRepo,
+		FlatpakID:     AppFlatpakID,
+		ReleasesURL:   DefaultReleasesURL,
+		HTMLLatestURL: DefaultHTMLLatest,
+		Channel:       ChannelStable,
+	}
+}
+
+// NewSiphonController constructs a fully wired reactive online update Controller for Siphon,
+// including cross-platform package installation (DEB/RPM via pkexec/sudo, macOS DMG/App, Windows Setup/Zip,
+// Linux portable tar.gz/AppImage) and browser release link handoff.
+func NewSiphonController(currentVersion string) *Controller {
+	cur := strings.TrimSpace(currentVersion)
+	if cur == "" {
+		cur = AppVersion
+	}
+	ctrl := nupdater.NewController(cur, DefaultConfig())
+	ctrl.PrivilegedRunner = runPrivilegedScript
+	ctrl.ApplyOverride = ApplySiphonUpdate
+	ctrl.OnOpenURL = func(u string) {
+		_ = OpenURL(u)
+	}
+	return ctrl
+}
+
+// ApplySiphonUpdate installs a verified update package, extending nothing/updater with macOS DMG/App support.
+func ApplySiphonUpdate(ctx context.Context, dl DownloadedUpdate, opts ApplyOptions) (ApplyResult, error) {
+	if opts.BinaryName == "" {
+		opts.BinaryName = DefaultRepo
+	}
+	if opts.PrivilegedRunner == nil {
+		opts.PrivilegedRunner = runPrivilegedScript
+	}
+	switch dl.Format {
+	case FormatDMG:
+		if runtime.GOOS == "darwin" {
+			cmd := exec.Command("open", dl.LocalPath)
+			configureDetachedSession(cmd)
+			if err := cmd.Start(); err != nil {
+				return ApplyResult{}, err
+			}
+			return ApplyResult{ExternalAsync: true, Summary: "Opened macOS disk image installer"}, nil
+		}
+	case FormatMacAppZip:
+		if runtime.GOOS == "darwin" {
+			cmd := exec.Command("open", "-R", dl.LocalPath)
+			configureDetachedSession(cmd)
+			if err := cmd.Start(); err != nil {
+				return ApplyResult{}, err
+			}
+			return ApplyResult{ExternalAsync: true, Summary: "Revealed macOS application bundle in Finder"}, nil
+		}
+	}
+	return nupdater.ApplyUpdate(ctx, dl, opts)
+}
+
+// OpenURL launches rawURL in the user's default system web browser.
+func OpenURL(rawURL string) error {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return errors.New("empty URL")
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", u)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
+	default:
+		cmd = exec.Command("xdg-open", u)
+	}
+	configureDetachedSession(cmd)
+	return cmd.Start()
+}
+
+func runPrivilegedScript(ctx context.Context, script string, sudoPassword string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return "", ErrElevationRequired
+	}
+	if strings.TrimSpace(sudoPassword) != "" {
+		cmd := exec.CommandContext(ctx, "sudo", "-S", "sh", "-c", script)
+		cmd.Stdin = strings.NewReader(sudoPassword + "\n")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if pkexecPath, err := exec.LookPath("pkexec"); err == nil {
+		cmd := exec.CommandContext(ctx, pkexecPath, "sh", "-c", script)
+		out, runErr := cmd.CombinedOutput()
+		return string(out), runErr
+	}
+	return "", ErrElevationRequired
 }
 
 // DetectRuntimeEnvironment detects whether Siphon was installed via DEB, RPM, AppImage, Flatpak,

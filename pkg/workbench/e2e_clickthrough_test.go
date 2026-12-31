@@ -4,16 +4,21 @@
 package workbench_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,6 +33,7 @@ import (
 	"github.com/scriptk1d/siphon/pkg/crawler"
 	"github.com/scriptk1d/siphon/pkg/engine/segmented"
 	"github.com/scriptk1d/siphon/pkg/engine/stream"
+	"github.com/scriptk1d/siphon/pkg/updater"
 	"github.com/scriptk1d/siphon/pkg/workbench"
 )
 
@@ -439,4 +445,197 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 		return true
 	})
 	t.Log("PASS: Active download flicker check + mid-download Pause/Remove click succeeded")
+}
+
+func TestOnlineUpdateCheckDownloadVerifyApply(t *testing.T) {
+	// Build a real .tar.gz release archive containing a mock siphon binary.
+	var archiveBuf bytes.Buffer
+	gzw := gzip.NewWriter(&archiveBuf)
+	tw := tar.NewWriter(gzw)
+	mockBin := []byte("#!/bin/sh\necho siphon v9.9.9\n")
+	if err := tw.WriteHeader(&tar.Header{
+		Name: "siphon",
+		Mode: 0o755,
+		Size: int64(len(mockBin)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(mockBin); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archiveBytes := archiveBuf.Bytes()
+	archiveSum := sha256.Sum256(archiveBytes)
+	archiveHex := hex.EncodeToString(archiveSum[:])
+	assetName := fmt.Sprintf("siphon-v9.9.9-%s-%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	checksumsBody := fmt.Sprintf("%s  %s\n", archiveHex, assetName)
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			w.Header().Set("Content-Type", "application/json")
+			rel := []map[string]any{
+				{
+					"tag_name":     "v9.9.9",
+					"name":         "Siphon v9.9.9",
+					"body":         "## What's New\n- Full in-app online updater with SHA-256 verification\n- Zero-flicker download progress updates\n- Native system tray and silent login startup\n",
+					"prerelease":   false,
+					"draft":        false,
+					"published_at": "2026-12-31T03:00:00Z",
+					"html_url":     srv.URL + "/tag/v9.9.9",
+					"assets": []map[string]any{
+						{
+							"name":                 assetName,
+							"browser_download_url": srv.URL + "/dl/" + assetName,
+							"size":                 len(archiveBytes),
+						},
+						{
+							"name":                 "SHA256SUMS.txt",
+							"browser_download_url": srv.URL + "/dl/SHA256SUMS.txt",
+							"size":                 len(checksumsBody),
+						},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(rel)
+		case "/dl/" + assetName:
+			w.Header().Set("Content-Length", strconv.Itoa(len(archiveBytes)))
+			_, _ = w.Write(archiveBytes)
+		case "/dl/SHA256SUMS.txt":
+			w.Header().Set("Content-Length", strconv.Itoa(len(checksumsBody)))
+			_, _ = w.Write([]byte(checksumsBody))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	vault, err := authvault.NewVault(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := core.NewManager(filepath.Join(tmp, "store"), filepath.Join(tmp, "downloads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	}()
+	bt := bittorrent.NewDriver(vault)
+	app, err := workbench.NewApp(mgr, vault, bt, filepath.Join(tmp, "wb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Point UpdateCtrl at our local mock GitHub Releases server and intercept Apply+Restart.
+	app.UpdateCtrl.Config.APIReleasesURL = srv.URL + "/releases"
+	app.UpdateCtrl.Config.APILatestURL = ""
+	app.UpdateCtrl.Config.HTMLLatestURL = ""
+	app.UpdateCtrl.Config.Client = srv.Client()
+	app.UpdateCtrl.Config.EnvOverride = &updater.RuntimeEnv{
+		GOOS:   runtime.GOOS,
+		GOARCH: runtime.GOARCH,
+		Method: updater.InstallPortable,
+	}
+
+	var applied atomic.Bool
+	var appliedPath atomic.Value
+	var restartCalled atomic.Bool
+	app.UpdateCtrl.ApplyOverride = func(_ context.Context, dl updater.DownloadedUpdate, _ updater.ApplyOptions) (updater.ApplyResult, error) {
+		if !dl.SHA256Verified || dl.SHA256Hex != archiveHex {
+			return updater.ApplyResult{}, fmt.Errorf("expected verified sha256 %s, got verified=%v hex=%s", archiveHex, dl.SHA256Verified, dl.SHA256Hex)
+		}
+		applied.Store(true)
+		appliedPath.Store(dl.LocalPath)
+		return updater.ApplyResult{RelaunchBin: "/mock/siphon", Summary: "Mock update applied"}, nil
+	}
+	app.UpdateCtrl.OnRestartReady = func(res updater.ApplyResult) {
+		if res.RelaunchBin == "/mock/siphon" {
+			restartCalled.Store(true)
+		}
+	}
+
+	tester := ui.NewTester(func() {
+		app.RenderRoot()
+	}, 1280, 800)
+	defer tester.Close()
+	tester.Frame()
+
+	shotDir := os.Getenv("SIPHON_E2E_SHOTS_DIR")
+	saveShot := func(name string) {
+		tester.Frame()
+		if shotDir == "" {
+			return
+		}
+		_ = os.MkdirAll(shotDir, 0o755)
+		if img := tester.Image(); img != nil {
+			if f, cErr := os.Create(filepath.Join(shotDir, name)); cErr == nil {
+				_ = png.Encode(f, img)
+				_ = f.Close()
+			}
+		}
+	}
+
+	waitCond := func(desc string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			tester.Advance(30 * time.Millisecond)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	// 1. Open About modal -> click Check for Updates
+	app.Svc.AboutDialogOpen.Set(true)
+	tester.Frame()
+	if err := tester.Click("Check for Updates"); err != nil {
+		t.Fatalf("Click(Check for Updates) failed: %v", err)
+	}
+	waitCond("update available detected", func() bool {
+		return app.UpdateCtrl.Result.Peek().Status == updater.StatusUpdateAvailable
+	})
+	tester.Frame()
+	saveShot("about-update-available.png")
+	if !tester.HasText("Download Update") {
+		t.Fatalf("expected Download Update button in About modal, texts=%v", tester.Texts())
+	}
+
+	// 2. Click Download Update -> wait for SHA-256 verified package + Install & Restart button
+	if err := tester.Click("Download Update"); err != nil {
+		t.Fatalf("Click(Download Update) failed: %v", err)
+	}
+	waitCond("update downloaded and SHA-256 verified", func() bool {
+		dl := app.UpdateCtrl.Downloaded.Peek()
+		return dl != nil && dl.SHA256Verified
+	})
+	tester.Frame()
+	saveShot("about-update-ready.png")
+	if !tester.HasText("Install & Restart") {
+		t.Fatalf("expected Install & Restart button after download, texts=%v", tester.Texts())
+	}
+
+	// 3. Click Install & Restart -> verify ApplyOverride & OnRestartReady invoked
+	if err := tester.Click("Install & Restart"); err != nil {
+		t.Fatalf("Click(Install & Restart) failed: %v", err)
+	}
+	waitCond("apply and restart callback invoked", func() bool {
+		return applied.Load() && restartCalled.Load()
+	})
+	if p, ok := appliedPath.Load().(string); ok && p != "" {
+		_ = os.RemoveAll(filepath.Dir(p))
+	}
+	t.Log("PASS: Full online update flow (Check -> Download -> SHA-256 Verify -> Install & Restart) succeeded")
 }

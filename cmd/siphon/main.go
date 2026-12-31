@@ -127,6 +127,7 @@ func main() {
 }
 
 func runDaemon() error {
+	updater.CleanupStaleUpdateArtifacts()
 	rtDir := ipc.RuntimeDir()
 	mgr, vault, bt, err := buildEngineStack(rtDir, "")
 	if err != nil {
@@ -172,6 +173,12 @@ func runWorkbenchGUI(startupArgs []string) error {
 		return err
 	}
 	app.SyncAutostartState()
+	go func() {
+		time.Sleep(2 * time.Second)
+		if app.UpdateCtrl != nil {
+			app.UpdateCtrl.CheckAsync()
+		}
+	}()
 
 	// Parse GUI startup flags (--silent / --minimized) and OS-forwarded URLs/magnets.
 	silentFlag := false
