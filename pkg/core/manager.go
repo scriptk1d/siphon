@@ -32,6 +32,7 @@ const speedHistoryLen = 48
 // Manager coordinates protocol drivers, persistent queue state, rate limiting, and reactive UI updates.
 type Manager struct {
 	mu           sync.RWMutex
+	saveMu       sync.Mutex
 	storeDir     string
 	defaultDir   string
 	limiter      *RateLimiter
@@ -219,8 +220,8 @@ func (m *Manager) Submit(spec TaskSpec) (TaskStatusSnapshot, error) {
 	m.tasks[spec.ID] = mt
 	m.order = append(m.order, spec.ID)
 	m.startLocked(mt, drv)
-	m.saveStateLocked()
 	m.mu.Unlock()
+	m.saveState()
 
 	m.notify()
 	return snap, nil
@@ -265,8 +266,14 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 					m.mu.Unlock()
 					m.notify()
 
-					vErr := verifyFileSHA256(cur.snap.DestPath, spec.ExpectedSHA256)
+					destToVerify := cur.snap.DestPath
+					vErr := verifyFileSHA256(destToVerify, spec.ExpectedSHA256)
 					m.mu.Lock()
+					cur, ok = m.tasks[spec.ID]
+					if !ok || cur.doneCh != doneCh || cur.snap.State == StateCanceled || cur.snap.State == StatePaused {
+						m.mu.Unlock()
+						return
+					}
 					if vErr != nil {
 						cur.snap.State = StateFailed
 						cur.snap.ErrorMsg = vErr.Error()
@@ -297,7 +304,10 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 				cur.snap.State = StateFailed
 				cur.snap.ErrorMsg = err.Error()
 			}
-			m.saveStateLocked()
+			m.mu.Unlock()
+			m.saveState()
+			m.notify()
+			return
 		}
 		m.mu.Unlock()
 		m.notify()
@@ -345,8 +355,8 @@ func (m *Manager) Pause(id string) bool {
 	cancel := mt.cancel
 	doneCh := mt.doneCh
 	mt.cancel = nil
-	m.saveStateLocked()
 	m.mu.Unlock()
+	m.saveState()
 
 	if cancel != nil {
 		cancel()
@@ -391,8 +401,8 @@ func (m *Manager) Resume(id string) bool {
 		return false
 	}
 	m.startLocked(mt, drv)
-	m.saveStateLocked()
 	m.mu.Unlock()
+	m.saveState()
 	m.notify()
 	return true
 }
@@ -411,8 +421,8 @@ func (m *Manager) Cancel(id string) bool {
 	mt.snap.UpdatedAt = time.Now()
 	cancel := mt.cancel
 	mt.cancel = nil
-	m.saveStateLocked()
 	m.mu.Unlock()
+	m.saveState()
 	if cancel != nil {
 		cancel()
 	}
@@ -438,8 +448,8 @@ func (m *Manager) Remove(id string, deleteFiles bool) bool {
 			break
 		}
 	}
-	m.saveStateLocked()
 	m.mu.Unlock()
+	m.saveState()
 
 	if cancel != nil {
 		cancel()
@@ -476,11 +486,9 @@ func (m *Manager) ClearCompleted() int {
 		kept = append(kept, id)
 	}
 	m.order = kept
-	if removed > 0 {
-		m.saveStateLocked()
-	}
 	m.mu.Unlock()
 	if removed > 0 {
+		m.saveState()
 		m.notify()
 	}
 	return removed
@@ -502,8 +510,8 @@ func (m *Manager) Shutdown(ctx context.Context) {
 			}
 		}
 	}
-	m.saveStateLocked()
 	m.mu.Unlock()
+	m.saveState()
 
 	for _, ch := range waits {
 		select {
@@ -589,17 +597,27 @@ func (m *Manager) stateFilePath() string {
 	return filepath.Join(m.storeDir, "tasks.json")
 }
 
-func (m *Manager) saveStateLocked() {
+func (m *Manager) saveState() {
 	path := m.stateFilePath()
 	if path == "" {
 		return
 	}
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+
+	m.mu.RLock()
 	list := make([]TaskStatusSnapshot, 0, len(m.order))
 	for _, id := range m.order {
 		if mt, ok := m.tasks[id]; ok {
-			list = append(list, mt.snap)
+			cp := mt.snap
+			if len(mt.snap.Buckets) > 0 {
+				cp.Buckets = append([]BucketState(nil), mt.snap.Buckets...)
+			}
+			list = append(list, cp)
 		}
 	}
+	m.mu.RUnlock()
+
 	raw, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return

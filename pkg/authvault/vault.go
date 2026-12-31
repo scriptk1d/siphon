@@ -65,11 +65,13 @@ type Vault struct {
 	storeFile string
 	rules     []DomainCredentialRule
 	sessions  []EphemeralBrowserSession
+	subs      map[int]func()
+	nextSubID int
 }
 
 // NewVault loads or initializes an authentication vault stored in storeDir.
 func NewVault(storeDir string) (*Vault, error) {
-	v := &Vault{}
+	v := &Vault{subs: make(map[int]func())}
 	if storeDir != "" {
 		if err := os.MkdirAll(storeDir, 0o700); err != nil {
 			return nil, err
@@ -78,6 +80,42 @@ func NewVault(storeDir string) (*Vault, error) {
 		v.load()
 	}
 	return v, nil
+}
+
+// Subscribe registers a callback invoked whenever rules or inherited browser sessions change.
+func (v *Vault) Subscribe(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	v.mu.Lock()
+	if v.subs == nil {
+		v.subs = make(map[int]func())
+	}
+	id := v.nextSubID
+	v.nextSubID++
+	v.subs[id] = fn
+	v.mu.Unlock()
+	return func() {
+		v.mu.Lock()
+		delete(v.subs, id)
+		v.mu.Unlock()
+	}
+}
+
+func (v *Vault) notify() {
+	v.mu.RLock()
+	if len(v.subs) == 0 {
+		v.mu.RUnlock()
+		return
+	}
+	list := make([]func(), 0, len(v.subs))
+	for _, fn := range v.subs {
+		list = append(list, fn)
+	}
+	v.mu.RUnlock()
+	for _, fn := range list {
+		fn()
+	}
 }
 
 func genID(prefix string) string {
@@ -89,7 +127,6 @@ func genID(prefix string) string {
 // AddRule inserts or updates a persisted domain credential rule.
 func (v *Vault) AddRule(rule DomainCredentialRule) DomainCredentialRule {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	if rule.ID == "" {
 		rule.ID = genID("cred")
 	}
@@ -111,20 +148,24 @@ func (v *Vault) AddRule(rule DomainCredentialRule) DomainCredentialRule {
 		v.rules = append(v.rules, rule)
 	}
 	v.saveLocked()
+	v.mu.Unlock()
+	v.notify()
 	return rule
 }
 
 // RemoveRule deletes a credential rule by ID.
 func (v *Vault) RemoveRule(id string) bool {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	for i := range v.rules {
 		if v.rules[i].ID == id {
 			v.rules = append(v.rules[:i], v.rules[i+1:]...)
 			v.saveLocked()
+			v.mu.Unlock()
+			v.notify()
 			return true
 		}
 	}
+	v.mu.Unlock()
 	return false
 }
 
@@ -140,7 +181,6 @@ func (v *Vault) ListRules() []DomainCredentialRule {
 // HandoffSession stores an atomic browser session snapshot captured during download interception.
 func (v *Vault) HandoffSession(sess EphemeralBrowserSession) EphemeralBrowserSession {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	if sess.ID == "" {
 		sess.ID = genID("sess")
 	}
@@ -161,6 +201,8 @@ func (v *Vault) HandoffSession(sess EphemeralBrowserSession) EphemeralBrowserSes
 		}
 	}
 	v.sessions = append(filtered, sess)
+	v.mu.Unlock()
+	v.notify()
 	return sess
 }
 
@@ -169,6 +211,7 @@ func (v *Vault) ClearSessions() {
 	v.mu.Lock()
 	v.sessions = nil
 	v.mu.Unlock()
+	v.notify()
 }
 
 // ListSessions returns active inherited browser sessions.
@@ -227,6 +270,14 @@ func (v *Vault) DecorateRequest(req *http.Request, profileID string, taskHeaders
 			case SchemeCustomHeader:
 				if r.HeaderName != "" {
 					req.Header.Set(r.HeaderName, r.Secret)
+				}
+			case SchemeS3SigV4:
+				if r.Secret != "" {
+					hName := r.HeaderName
+					if hName == "" {
+						hName = "X-Amz-Security-Token"
+					}
+					req.Header.Set(hName, r.Secret)
 				}
 			}
 			break

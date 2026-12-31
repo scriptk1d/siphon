@@ -19,7 +19,6 @@ import (
 	"github.com/scriptk1d/nothing/ui"
 	wb "github.com/scriptk1d/nothing/workbench"
 
-	"github.com/scriptk1d/siphon/pkg/bittorrent"
 	"github.com/scriptk1d/siphon/pkg/core"
 )
 
@@ -57,22 +56,29 @@ func renderTorrentsWorkspace(k *wb.Kernel) {
 		return
 	}
 
-	uriSig := ui.NewSignal("magnet:?xt=urn:btih:8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b&dn=ubuntu-26.10-live-server-amd64.iso&xl=2684354560&tr=udp://tracker.opentrackr.org:1337/announce")
-	metaSig := ui.NewSignal[*bittorrent.MetainfoSummary](nil)
+	uriSig := sv.TorrentURISig
+	metaSig := sv.TorrentMetaSig
 
 	inspectNow := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		m, err := sv.BT.Inspect(ctx, uriSig.Peek())
-		if err != nil {
-			sv.Toast.Push("Inspection Error", err.Error(), feedback.ToneDanger)
+		raw := uriSig.Peek()
+		if raw == "" {
+			sv.Toast.Push("Empty Input", "Paste a magnet link or .torrent file path first", feedback.ToneWarning)
 			return
 		}
-		metaSig.Set(&m)
-	}
-	// Seed initial preview so the view opens immediately rich and inspectable.
-	if m, err := bittorrent.ParseMagnetURI(uriSig.Peek()); err == nil {
-		metaSig.Set(&m)
+		if sv.TorrentInspectingSig.Peek() {
+			return
+		}
+		sv.TorrentInspectingSig.Set(true)
+		go func(target string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			m, err := sv.BT.Inspect(ctx, target)
+			if err != nil {
+				sv.DeliverTorrentInspect(nil, err.Error())
+				return
+			}
+			sv.DeliverTorrentInspect(&m, "")
+		}(raw)
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12), s.Overflow(s.Scroll)).Children(func() {
@@ -90,11 +96,26 @@ func renderTorrentsWorkspace(k *wb.Kernel) {
 						Clearable:   true,
 					})
 				})
-				button.Secondary("Inspect Metadata", inspectNow)
+				ui.Dynamic(func() {
+					if sv.TorrentInspectingSig.Get() {
+						button.Secondary("Inspecting...", func() {})
+					} else {
+						button.Secondary("Inspect Metadata", inspectNow)
+					}
+				})
 				button.Primary("Start Swarm Download", func() {
+					var selected []int
+					if curMeta := metaSig.Peek(); curMeta != nil {
+						for idx, f := range curMeta.Files {
+							if f.Selected {
+								selected = append(selected, idx)
+							}
+						}
+					}
 					snap, err := sv.Mgr.Submit(core.TaskSpec{
-						URI:      uriSig.Peek(),
-						Protocol: core.ProtocolBitTorrent,
+						URI:           uriSig.Peek(),
+						Protocol:      core.ProtocolBitTorrent,
+						SelectedFiles: selected,
 					})
 					if err != nil {
 						sv.Toast.Push("Failed to Add Swarm", err.Error(), feedback.ToneDanger)
@@ -126,7 +147,8 @@ func renderTorrentsWorkspace(k *wb.Kernel) {
 
 				ui.Text("INCLUDED FILES").Style(s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Margin(6, 0, 0, 0))
 				for idx := range meta.Files {
-					fEntry := meta.Files[idx]
+					fileIdx := idx
+					fEntry := meta.Files[fileIdx]
 					chk := ui.NewSignal(fEntry.Selected)
 					ui.Row().Style(
 						s.Width(s.Fill),
@@ -137,7 +159,9 @@ func renderTorrentsWorkspace(k *wb.Kernel) {
 						s.BorderWidth(1),
 						s.BorderColor(s.Palette.Border),
 					).Children(func() {
-						input.Checkbox(chk, fEntry.Path, nil)
+						input.Checkbox(chk, fEntry.Path, func(checked bool) {
+							meta.Files[fileIdx].Selected = checked
+						})
 						ui.Text(transfer.FormatBytes(fEntry.Length)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 					})
 				}

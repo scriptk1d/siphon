@@ -17,7 +17,6 @@ import (
 	wb "github.com/scriptk1d/nothing/workbench"
 
 	"github.com/scriptk1d/siphon/pkg/bridge"
-	"github.com/scriptk1d/siphon/pkg/ipc"
 )
 
 type integrationModule struct{}
@@ -55,9 +54,12 @@ func renderIntegrationWorkspace(k *wb.Kernel) {
 	}
 
 	limitMBPS := ui.NewSignal(float64(sv.Mgr.Limiter().LimitBPS()) / (1024 * 1024))
-	autoInterceptSig := ui.NewSignal(true)
-	streamSniffSig := ui.NewSignal(true)
 	installedPathsSig := ui.NewSignal("")
+	savePrefs := func() {
+		if sv.AppRef != nil {
+			sv.AppRef.saveAppearance()
+		}
+	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(14), s.Overflow(s.Scroll)).Children(func() {
 		// 1. Full Theme Studio & Motion Preferences
@@ -75,13 +77,13 @@ func renderIntegrationWorkspace(k *wb.Kernel) {
 			)
 
 			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				input.Switch(autoInterceptSig, "Automatically take over large file downloads from connected browsers", nil)
-				input.Switch(streamSniffSig, "Detect streaming media playlists (.m3u8) on visited pages", nil)
-				input.Switch(sv.ClipWatchSig, "Watch system clipboard for copied download links and magnet URIs", nil)
+				input.Switch(sv.AutoInterceptSig, "Automatically take over large file downloads from connected browsers", func(_ bool) { savePrefs() })
+				input.Switch(sv.StreamSniffSig, "Detect streaming media playlists (.m3u8) on visited pages", func(_ bool) { savePrefs() })
+				input.Switch(sv.ClipWatchSig, "Watch system clipboard for copied download links and magnet URIs", func(_ bool) { savePrefs() })
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Margin(6, 0, 0, 0)).Children(func() {
-					ui.Text("Control Endpoint: "+ipc.DefaultEndpoint()).
-						Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					ui.Text("Local Bridge Active · Ready for browser & command-line handoff").
+						Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 					button.PrimarySM("Register Browser Host", func() {
 						paths, err := bridge.WriteNativeHostManifests("", "")
 						if err != nil || len(paths) == 0 {
@@ -121,6 +123,7 @@ func renderIntegrationWorkspace(k *wb.Kernel) {
 						button.SecondarySM(lbl, func() {
 							limitMBPS.Set(val)
 							sv.Mgr.Limiter().SetLimitBPS(int64(val * 1024 * 1024))
+							savePrefs()
 							sv.Toast.Push("Speed Limit Updated", lbl, feedback.ToneAccent)
 						})
 					}
@@ -141,6 +144,7 @@ func renderIntegrationWorkspace(k *wb.Kernel) {
 					button.PrimarySM("Apply Limit", func() {
 						bps := int64(limitMBPS.Peek() * 1024 * 1024)
 						sv.Mgr.Limiter().SetLimitBPS(bps)
+						savePrefs()
 						sv.Toast.Push("Speed Limit Updated", "Applied live bandwidth ceiling", feedback.ToneAccent)
 					})
 				})

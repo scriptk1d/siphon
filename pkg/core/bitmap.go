@@ -237,6 +237,31 @@ func (p *SegmentPlanner) Advance(spanID int, offset int64, delta int64) (accepte
 	return delta, false
 }
 
+// Rollback reverts a previously advanced byte range when the subsequent disk write fails,
+// preventing unpersisted bytes from being checkpointed as completed.
+func (p *SegmentPlanner) Rollback(spanID int, prevOffset int64, count int64) {
+	if count <= 0 {
+		return
+	}
+	p.mu.Lock()
+	if sp := p.lookupLocked(spanID); sp != nil {
+		if prevOffset < sp.Start {
+			prevOffset = sp.Start
+		}
+		if sp.Current > prevOffset {
+			diff := sp.Current - prevOffset
+			sp.Current = prevOffset
+			p.doneSum -= diff
+			if p.doneSum < 0 {
+				p.doneSum = 0
+			}
+			p.completedBytes.Store(p.doneSum)
+		}
+		sp.Active = false
+	}
+	p.mu.Unlock()
+}
+
 // ReleaseSpan marks spanID inactive on transient worker error so another worker can resume it.
 func (p *SegmentPlanner) ReleaseSpan(spanID int) {
 	p.mu.Lock()

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -71,24 +72,56 @@ func DefaultWorkspaceEntries() []WorkspaceEntry {
 // Background engine goroutines NEVER mutate UI signals directly; they set dirty atomically
 // and SyncOnUIThread flushes changes safely on the single UI render thread.
 type Services struct {
-	Mgr             *core.Manager
-	Vault           *authvault.Vault
-	BT              *bittorrent.Driver
-	AppRef          *App
-	Toast           *feedback.ToastManager
-	TasksSig        *ui.Signal[[]core.TaskStatusSnapshot]
-	SpeedWaveSig    *ui.Signal[[]float64]
-	SelectedTaskSig *ui.Signal[string]
-	NewDialogOpen   *ui.Signal[bool]
-	AboutDialogOpen *ui.Signal[bool]
-	DropZoneOpen    *ui.Signal[bool]
-	ClipWatchSig    *ui.Signal[bool]
-	dirty           atomic.Bool
+	Mgr                  *core.Manager
+	Vault                *authvault.Vault
+	BT                   *bittorrent.Driver
+	AppRef               *App
+	Toast                *feedback.ToastManager
+	TasksSig             *ui.Signal[[]core.TaskStatusSnapshot]
+	SpeedWaveSig         *ui.Signal[[]float64]
+	SelectedTaskSig      *ui.Signal[string]
+	SearchQuerySig       *ui.Signal[string]
+	NewDialogOpen        *ui.Signal[bool]
+	AboutDialogOpen      *ui.Signal[bool]
+	DropZoneOpen         *ui.Signal[bool]
+	AutoInterceptSig     *ui.Signal[bool]
+	StreamSniffSig       *ui.Signal[bool]
+	ClipWatchSig         *ui.Signal[bool]
+	AuthRulesSig         *ui.Signal[[]authvault.DomainCredentialRule]
+	AuthSessionsSig      *ui.Signal[[]authvault.EphemeralBrowserSession]
+	TorrentURISig        *ui.Signal[string]
+	TorrentMetaSig       *ui.Signal[*bittorrent.MetainfoSummary]
+	TorrentInspectingSig *ui.Signal[bool]
+	MirrorURLSig         *ui.Signal[string]
+	MirrorSaveDirSig     *ui.Signal[string]
+	MirrorDepthSig       *ui.Signal[int]
+	MirrorWorkersSig     *ui.Signal[int]
+	MirrorBundleSig      *ui.Signal[bool]
+	dirty                atomic.Bool
+	authDirty            atomic.Bool
+	torrentDirty         atomic.Bool
+	pendingMetaMu        sync.Mutex
+	pendingMeta          *bittorrent.MetainfoSummary
+	pendingMetaErr       string
 }
 
 // MarkDirty flags background state changes safely from any goroutine without touching UI signals.
 func (sv *Services) MarkDirty() {
 	sv.dirty.Store(true)
+}
+
+// MarkAuthDirty flags credential or browser-session updates safely from any goroutine.
+func (sv *Services) MarkAuthDirty() {
+	sv.authDirty.Store(true)
+}
+
+// DeliverTorrentInspect queues an async torrent inspection result for application on the UI thread.
+func (sv *Services) DeliverTorrentInspect(meta *bittorrent.MetainfoSummary, errMsg string) {
+	sv.pendingMetaMu.Lock()
+	sv.pendingMeta = meta
+	sv.pendingMetaErr = errMsg
+	sv.pendingMetaMu.Unlock()
+	sv.torrentDirty.Store(true)
 }
 
 // RefreshTasks pulls the latest snapshot list and speed waveform into UI signals (must be called on UI thread).
@@ -103,7 +136,7 @@ func (sv *Services) RefreshTasks() {
 	}
 }
 
-// SyncOnUIThread flushes any pending background progress updates safely before frame layout.
+// SyncOnUIThread flushes any pending background progress, vault, or inspection updates safely before frame layout.
 func (sv *Services) SyncOnUIThread() {
 	if sv.dirty.Swap(false) {
 		list := sv.Mgr.List()
@@ -112,6 +145,24 @@ func (sv *Services) SyncOnUIThread() {
 		curSel := sv.SelectedTaskSig.Peek()
 		if curSel == "" && len(list) > 0 {
 			sv.SelectedTaskSig.Set(list[0].Spec.ID)
+		}
+	}
+	if sv.authDirty.Swap(false) && sv.Vault != nil {
+		sv.AuthRulesSig.Set(sv.Vault.ListRules())
+		sv.AuthSessionsSig.Set(sv.Vault.ListSessions())
+	}
+	if sv.torrentDirty.Swap(false) {
+		sv.pendingMetaMu.Lock()
+		meta := sv.pendingMeta
+		errMsg := sv.pendingMetaErr
+		sv.pendingMeta = nil
+		sv.pendingMetaErr = ""
+		sv.pendingMetaMu.Unlock()
+		sv.TorrentInspectingSig.Set(false)
+		if errMsg != "" {
+			sv.Toast.Push("Inspection Error", errMsg, feedback.ToneDanger)
+		} else if meta != nil {
+			sv.TorrentMetaSig.Set(meta)
 		}
 	}
 }
@@ -140,6 +191,9 @@ type App struct {
 	splashStart            time.Time
 	lastDarkTheme          string
 	lastLightTheme         string
+	customTheme            *theme.CustomSpec
+	CustomPaletteOpenSig   *ui.Signal[bool]
+	QuickDropURLSig        *ui.Signal[string]
 
 	// New Download modal form signals
 	NewURLSig      *ui.Signal[string]
@@ -155,18 +209,37 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 	tm := nothing.NewThemeManager("Tokyo Night")
 
 	initialWave := make([]float64, 48)
+	var initRules []authvault.DomainCredentialRule
+	var initSessions []authvault.EphemeralBrowserSession
+	if vault != nil {
+		initRules = vault.ListRules()
+		initSessions = vault.ListSessions()
+	}
 	sv := &Services{
-		Mgr:             mgr,
-		Vault:           vault,
-		BT:              bt,
-		Toast:           nothing.NewToastManager(4),
-		TasksSig:        ui.NewSignalFunc(mgr.List(), nil),
-		SpeedWaveSig:    ui.NewSignalFunc(initialWave, nil),
-		SelectedTaskSig: ui.NewSignal(""),
-		NewDialogOpen:   ui.NewSignal(false),
-		AboutDialogOpen: ui.NewSignal(false),
-		DropZoneOpen:    ui.NewSignal(false),
-		ClipWatchSig:    ui.NewSignal(true),
+		Mgr:                  mgr,
+		Vault:                vault,
+		BT:                   bt,
+		Toast:                nothing.NewToastManager(4),
+		TasksSig:             ui.NewSignalFunc(mgr.List(), nil),
+		SpeedWaveSig:         ui.NewSignalFunc(initialWave, nil),
+		SelectedTaskSig:      ui.NewSignal(""),
+		SearchQuerySig:       ui.NewSignal(""),
+		NewDialogOpen:        ui.NewSignal(false),
+		AboutDialogOpen:      ui.NewSignal(false),
+		DropZoneOpen:         ui.NewSignal(false),
+		AutoInterceptSig:     ui.NewSignal(true),
+		StreamSniffSig:       ui.NewSignal(true),
+		ClipWatchSig:         ui.NewSignal(true),
+		AuthRulesSig:         ui.NewSignalFunc(initRules, nil),
+		AuthSessionsSig:      ui.NewSignalFunc(initSessions, nil),
+		TorrentURISig:        ui.NewSignal(""),
+		TorrentMetaSig:       ui.NewSignal[*bittorrent.MetainfoSummary](nil),
+		TorrentInspectingSig: ui.NewSignal(false),
+		MirrorURLSig:         ui.NewSignal(""),
+		MirrorSaveDirSig:     ui.NewSignal(mgr.DefaultSaveDir()),
+		MirrorDepthSig:       ui.NewSignal(3),
+		MirrorWorkersSig:     ui.NewSignal(6),
+		MirrorBundleSig:      ui.NewSignal(true),
 	}
 	if initial := mgr.List(); len(initial) > 0 {
 		sv.SelectedTaskSig.Set(initial[0].Spec.ID)
@@ -215,6 +288,8 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 		SplashProgressOverride: -1,
 		lastDarkTheme:          "Siphon Midnight",
 		lastLightTheme:         "Siphon Daylight",
+		CustomPaletteOpenSig:   ui.NewSignal(false),
+		QuickDropURLSig:        ui.NewSignal(""),
 		NewURLSig:              ui.NewSignal(""),
 		NewFileNameSig:         ui.NewSignal(""),
 		NewSaveDirSig:          ui.NewSignal(mgr.DefaultSaveDir()),
@@ -229,16 +304,36 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 	app.lastLightTheme = fallbackStr(cfg.LastLightID, "Siphon Daylight")
 	app.EffectsOnSig.Set(cfg.EnableEffects)
 	app.StartupAnimPrefSig.Set(cfg.StartupSplash)
+	sv.AutoInterceptSig.Set(cfg.AutoIntercept)
+	sv.StreamSniffSig.Set(cfg.StreamSniff)
+	sv.ClipWatchSig.Set(cfg.ClipWatch)
+	if cfg.SpeedLimitBPS > 0 {
+		mgr.Limiter().SetLimitBPS(cfg.SpeedLimitBPS)
+	}
 	app.SetCornerGeometry(cfg.CornerRadius)
-	app.ApplyThemePreset(fallbackStr(cfg.ThemeID, "Siphon Midnight"))
+	if cfg.CustomTheme != nil && cfg.ThemeID == cfg.CustomTheme.Name {
+		cp := *cfg.CustomTheme
+		app.customTheme = &cp
+		pal := cp.ToPaletteTheme()
+		app.ThemeMgr.SetPalette(pal)
+		app.IsLightSig.Set(!pal.IsDark())
+		app.ActiveThemeSig.Set(cp.Name)
+	} else {
+		app.ApplyThemePreset(fallbackStr(cfg.ThemeID, "Siphon Midnight"))
+	}
 	if cfg.ZoomPercent >= 75 && cfg.ZoomPercent <= 160 {
 		app.ZoomCtrl.Set(cfg.ZoomPercent)
 	}
 
-	// Background engine callbacks only set an atomic dirty bit so UI signals remain 100% race-free.
+	// Background engine and vault callbacks only set atomic dirty bits so UI signals remain 100% race-free.
 	mgr.Subscribe(func() {
 		sv.MarkDirty()
 	})
+	if vault != nil {
+		vault.Subscribe(func() {
+			sv.MarkAuthDirty()
+		})
+	}
 
 	return app, nil
 }
@@ -282,9 +377,16 @@ func (a *App) RenderRoot() {
 	).Draw(func(p *ui.Painter, _ ui.Rect) {
 		// When active downloads are running, schedule gentle frame ticks so live speed waves and progress shimmers flow smoothly.
 		act, _, _ := a.Svc.Mgr.AggregateTelemetry()
-		if act > 0 && !p.ReduceMotion() {
+		if act > 0 {
 			a.Svc.SyncOnUIThread()
-			p.AnimationFrameRate(24)
+			if a.EffectsOnSig.Peek() && !p.ReduceMotion() {
+				p.AnimationFrameRate(24)
+			} else {
+				p.AnimationFrameRate(4)
+			}
+		} else if a.Svc.TorrentInspectingSig.Peek() {
+			a.Svc.SyncOnUIThread()
+			p.AnimationFrameRate(10)
 		}
 	}).Children(func() {
 		ui.Column().Style(
@@ -313,16 +415,20 @@ func (a *App) RenderRoot() {
 							m.Item("Mirror Website Offline...").OnClick(func() { a.SwitchWorkspace(TabSiteMirror) })
 							m.Separator()
 							m.Item("Pause All Active").OnClick(func() {
-								for _, t := range a.Svc.Mgr.List() {
-									a.Svc.Mgr.Pause(t.Spec.ID)
-								}
-								a.Svc.RefreshTasks()
+								go func() {
+									for _, t := range a.Svc.Mgr.List() {
+										a.Svc.Mgr.Pause(t.Spec.ID)
+									}
+									a.Svc.MarkDirty()
+								}()
 							})
 							m.Item("Resume All Paused").OnClick(func() {
-								for _, t := range a.Svc.Mgr.List() {
-									a.Svc.Mgr.Resume(t.Spec.ID)
-								}
-								a.Svc.RefreshTasks()
+								go func() {
+									for _, t := range a.Svc.Mgr.List() {
+										a.Svc.Mgr.Resume(t.Spec.ID)
+									}
+									a.Svc.MarkDirty()
+								}()
 							})
 							m.Item("Clear Completed History").OnClick(func() {
 								n := a.Svc.Mgr.ClearCompleted()
@@ -612,7 +718,7 @@ func (a *App) renderSlimPrimaryRail() {
 }
 
 func (a *App) renderQuickDropOverlay() {
-	dropURL := ui.NewSignal("")
+	dropURL := a.QuickDropURLSig
 	rad := theme.ActiveRadiusTokens()
 
 	ui.Column().Style(

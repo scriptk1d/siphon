@@ -25,6 +25,7 @@ import (
 	"github.com/scriptk1d/siphon/pkg/authvault"
 	"github.com/scriptk1d/siphon/pkg/bittorrent"
 	"github.com/scriptk1d/siphon/pkg/core"
+	"github.com/scriptk1d/siphon/pkg/crawler"
 	"github.com/scriptk1d/siphon/pkg/engine/segmented"
 	"github.com/scriptk1d/siphon/pkg/ipc"
 )
@@ -297,5 +298,72 @@ func TestOverlongUnixSocketPathAndConcurrentPlannerStress(t *testing.T) {
 	wg.Wait()
 	if writtenTotal.Load() != total || !planner.IsComplete() {
 		t.Fatalf("expected exact %d bytes across 32 thieves, got %d (complete=%v)", total, writtenTotal.Load(), planner.IsComplete())
+	}
+}
+
+func TestSegmentPlannerRollbackRevertsUnpersistedBytes(t *testing.T) {
+	pl := core.NewSegmentPlanner(1024, 256)
+	sp, err := pl.ClaimOrBisect()
+	if err != nil {
+		t.Fatalf("ClaimOrBisect: %v", err)
+	}
+	acc, done := pl.Advance(sp.ID, 0, 512)
+	if acc != 512 || done {
+		t.Fatalf("unexpected Advance(%d, %v)", acc, done)
+	}
+	if pl.CompletedBytes() != 512 {
+		t.Fatalf("expected 512 completed bytes, got %d", pl.CompletedBytes())
+	}
+	pl.Rollback(sp.ID, 0, acc)
+	if pl.CompletedBytes() != 0 {
+		t.Fatalf("expected 0 completed bytes after Rollback, got %d", pl.CompletedBytes())
+	}
+	if pl.IsComplete() {
+		t.Fatal("planner must not be complete after Rollback")
+	}
+	sp2, err := pl.ClaimOrBisect()
+	if err != nil || sp2.Current != 0 {
+		t.Fatalf("expected rolled-back span to be reclaimable at offset 0, got %+v err=%v", sp2, err)
+	}
+}
+
+func TestCrawlerRespectsMaxPagesCeiling(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><body><a href="/p%d.html">next1</a><a href="/p%d.html">next2</a></body></html>`, n*2, n*2+1)
+	}))
+	defer srv.Close()
+
+	mgr, err := core.NewManager(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	mgr.RegisterDriver(crawler.NewDriver(nil))
+
+	snap, err := mgr.Submit(core.TaskSpec{
+		URI:            srv.URL + "/",
+		Protocol:       core.ProtocolSiteMirror,
+		MaxDepth:       10,
+		MaxPages:       5,
+		MaxConnections: 4,
+	})
+	if err != nil {
+		t.Fatalf("Submit mirror: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, ok := mgr.Get(snap.Spec.ID)
+		if ok && (cur.State == core.StateCompleted || cur.State == core.StateFailed) {
+			if cur.State != core.StateCompleted {
+				t.Fatalf("mirror failed: %s", cur.ErrorMsg)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := hits.Load(); got > 5 {
+		t.Fatalf("crawler exceeded MaxPages=5 ceiling: fetched %d pages", got)
 	}
 }

@@ -35,13 +35,18 @@ type ThemePreset struct {
 
 // AppearanceConfig persists user theme, corner geometry, zoom, and animation preferences.
 type AppearanceConfig struct {
-	ThemeID       string  `json:"theme_id"`
-	LastDarkID    string  `json:"last_dark_id"`
-	LastLightID   string  `json:"last_light_id"`
-	CornerRadius  float32 `json:"corner_radius"`
-	ZoomPercent   int     `json:"zoom_percent"`
-	EnableEffects bool    `json:"enable_effects"`
-	StartupSplash bool    `json:"startup_splash"`
+	ThemeID       string            `json:"theme_id"`
+	LastDarkID    string            `json:"last_dark_id"`
+	LastLightID   string            `json:"last_light_id"`
+	CornerRadius  float32           `json:"corner_radius"`
+	ZoomPercent   int               `json:"zoom_percent"`
+	EnableEffects bool              `json:"enable_effects"`
+	StartupSplash bool              `json:"startup_splash"`
+	SpeedLimitBPS int64             `json:"speed_limit_bps,omitempty"`
+	AutoIntercept bool              `json:"auto_intercept"`
+	StreamSniff   bool              `json:"stream_sniff"`
+	ClipWatch     bool              `json:"clip_watch"`
+	CustomTheme   *theme.CustomSpec `json:"custom_theme,omitempty"`
 }
 
 func defaultAppearanceConfig() AppearanceConfig {
@@ -53,6 +58,9 @@ func defaultAppearanceConfig() AppearanceConfig {
 		ZoomPercent:   100,
 		EnableEffects: true,
 		StartupSplash: true,
+		AutoIntercept: true,
+		StreamSniff:   true,
+		ClipWatch:     true,
 	}
 }
 
@@ -202,6 +210,21 @@ func (a *App) saveAppearance() {
 		ZoomPercent:   a.ZoomCtrl.Percent.Peek(),
 		EnableEffects: a.EffectsOnSig.Peek(),
 		StartupSplash: a.StartupAnimPrefSig.Peek(),
+		CustomTheme:   a.customTheme,
+	}
+	if a.Svc != nil {
+		if a.Svc.Mgr != nil {
+			cfg.SpeedLimitBPS = a.Svc.Mgr.Limiter().LimitBPS()
+		}
+		if a.Svc.AutoInterceptSig != nil {
+			cfg.AutoIntercept = a.Svc.AutoInterceptSig.Peek()
+		}
+		if a.Svc.StreamSniffSig != nil {
+			cfg.StreamSniff = a.Svc.StreamSniffSig.Peek()
+		}
+		if a.Svc.ClipWatchSig != nil {
+			cfg.ClipWatch = a.Svc.ClipWatchSig.Peek()
+		}
 	}
 	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
 		_ = core.WriteFileAtomic(p, raw, 0o600)
@@ -347,13 +370,21 @@ func (a *App) renderThemeStudioCard() {
 			}
 
 			// 3. Expandable Custom Palette Designer powered by nothing/theme
-			customOpen := ui.NewSignal(false)
-			ui.Collapsible("Advanced Custom Palette Designer (Import / Export Hex Colors)", customOpen, func() {
+			ui.Collapsible("Advanced Custom Palette Designer (Import / Export Hex Colors)", a.CustomPaletteOpenSig, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
 					theme.RenderEditor(a.ThemeMgr, a.ThemeEditor, theme.EditorOptions{
 						OnApply: func(spec theme.CustomSpec) {
-							a.ActiveThemeSig.Set(spec.Name)
-							a.Svc.Toast.Push("Custom Palette Active", spec.Name, feedback.ToneSuccess)
+							pal := spec.ToPaletteTheme()
+							a.ThemeMgr.SetPalette(pal)
+							isLight := !pal.IsDark()
+							a.IsLightSig.Set(isLight)
+							name := fallbackStr(spec.Name, "Custom Theme")
+							spec.Name = name
+							cp := spec
+							a.customTheme = &cp
+							a.ActiveThemeSig.Set(name)
+							a.saveAppearance()
+							a.Svc.Toast.Push("Custom Palette Active", name, feedback.ToneSuccess)
 						},
 					})
 				})

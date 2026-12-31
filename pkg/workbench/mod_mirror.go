@@ -52,11 +52,11 @@ func renderMirrorWorkspace(k *wb.Kernel) {
 		return
 	}
 
-	siteURLSig := ui.NewSignal("https://docs.example.org/manual/")
-	saveDirSig := ui.NewSignal(sv.Mgr.DefaultSaveDir())
-	depthSig := ui.NewSignal(3)
-	workersSig := ui.NewSignal(6)
-	bundleSig := ui.NewSignal(true)
+	siteURLSig := sv.MirrorURLSig
+	saveDirSig := sv.MirrorSaveDirSig
+	depthSig := sv.MirrorDepthSig
+	workersSig := sv.MirrorWorkersSig
+	bundleSig := sv.MirrorBundleSig
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12), s.Overflow(s.Scroll)).Children(func() {
 		card.Card(func() {

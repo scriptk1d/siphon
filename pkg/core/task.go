@@ -42,6 +42,7 @@ type TaskSpec struct {
 	FileName       string            `json:"file_name,omitempty"`
 	MaxConnections int               `json:"max_connections"`
 	MaxDepth       int               `json:"max_depth,omitempty"`
+	MaxPages       int               `json:"max_pages,omitempty"`
 	BundleArchive  bool              `json:"bundle_archive,omitempty"`
 	ExpectedSHA256 string            `json:"expected_sha256,omitempty"`
 	AuthProfileID  string            `json:"auth_profile_id,omitempty"`

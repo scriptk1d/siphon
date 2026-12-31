@@ -288,13 +288,58 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	if rep != nil {
 		rep.SetResolvedTarget(outName, destPath, int64(len(segments)), false)
 	}
+	if err := os.MkdirAll(spec.SaveDir, 0o755); err != nil {
+		return err
+	}
+	stageDir, err := os.MkdirTemp(spec.SaveDir, ".siphon-hls-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stageDir)
 
-	chunks := make([][]byte, len(segments))
-	keyCache := make(map[string][]byte)
+	type keyEntry struct {
+		done chan struct{}
+		key  []byte
+		err  error
+	}
+	keyCache := make(map[string]*keyEntry)
 	var keyMu sync.Mutex
 
+	fetchKey := func(callCtx context.Context, uri string) ([]byte, error) {
+		keyMu.Lock()
+		if ke, ok := keyCache[uri]; ok {
+			keyMu.Unlock()
+			select {
+			case <-ke.done:
+				return ke.key, ke.err
+			case <-callCtx.Done():
+				return nil, callCtx.Err()
+			}
+		}
+		ke := &keyEntry{done: make(chan struct{})}
+		keyCache[uri] = ke
+		keyMu.Unlock()
+
+		kBytes, kErr := d.fetchBytesWithRetry(callCtx, uri, spec)
+		ke.key = kBytes
+		ke.err = kErr
+		close(ke.done)
+		if kErr != nil {
+			keyMu.Lock()
+			delete(keyCache, uri)
+			keyMu.Unlock()
+		}
+		return kBytes, kErr
+	}
+
+	segCtx, cancelSegs := context.WithCancel(ctx)
+	defer cancelSegs()
+
 	workers := min(max(spec.MaxConnections, 1), 16)
-	sem := make(chan struct{}, workers)
+	if workers > len(segments) {
+		workers = len(segments)
+	}
+	jobs := make(chan int, workers*2)
 	var (
 		wg       sync.WaitGroup
 		firstErr error
@@ -302,69 +347,92 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		doneSegs int
 		progMu   sync.Mutex
 		start    = time.Now()
+		lastRep  = time.Time{}
 		totalB   int64
 	)
-
+	var limiter *core.RateLimiter
+	if rep != nil {
+		limiter = rep.Limiter()
+	}
 	buckets := make([]core.BucketState, 64)
+	segPath := func(i int) string {
+		return filepath.Join(stageDir, fmt.Sprintf("seg_%06d.bin", i))
+	}
+	fail := func(e error) {
+		errOnce.Do(func() {
+			firstErr = e
+			cancelSegs()
+		})
+	}
 
-	for idx, seg := range segments {
-		i, sItem := idx, seg
+	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-sem }()
-
-			data, fErr := d.fetchBytesWithRetry(ctx, sItem.URI, spec)
-			if fErr != nil {
-				errOnce.Do(func() { firstErr = fErr })
-				return
-			}
-			if sItem.KeyURI != "" {
-				keyMu.Lock()
-				kBytes, ok := keyCache[sItem.KeyURI]
-				keyMu.Unlock()
-				if !ok {
-					kBytes, fErr = d.fetchBytesWithRetry(ctx, sItem.KeyURI, spec)
-					if fErr != nil {
-						errOnce.Do(func() { firstErr = fErr })
-						return
-					}
-					keyMu.Lock()
-					keyCache[sItem.KeyURI] = kBytes
-					keyMu.Unlock()
-				}
-				data, fErr = decryptAES128CBC(data, kBytes, sItem.KeyIV, sItem.Seq)
-				if fErr != nil {
-					errOnce.Do(func() { firstErr = fErr })
+			for i := range jobs {
+				if segCtx.Err() != nil {
 					return
 				}
-			}
-
-			progMu.Lock()
-			chunks[i] = data
-			doneSegs++
-			totalB += int64(len(data))
-			bIdx := i * 64 / len(segments)
-			if bIdx >= 0 && bIdx < 64 {
-				buckets[bIdx] = core.BucketCompleted
-			}
-			if rep != nil {
-				el := time.Since(start).Seconds()
-				var spd int64
-				if el > 0 {
-					spd = int64(float64(totalB) / el)
+				sItem := segments[i]
+				data, fErr := d.fetchBytesWithRetry(segCtx, sItem.URI, spec)
+				if fErr != nil {
+					fail(fErr)
+					return
 				}
-				rep.UpdateProgress(int64(doneSegs), spd, workers, 0, buckets, fmt.Sprintf("Media stream %d/%d segments", doneSegs, len(segments)))
+				if limiter != nil && len(data) > 0 {
+					if lErr := limiter.WaitN(segCtx, len(data)); lErr != nil {
+						fail(lErr)
+						return
+					}
+				}
+				if sItem.KeyURI != "" {
+					kBytes, kErr := fetchKey(segCtx, sItem.KeyURI)
+					if kErr != nil {
+						fail(kErr)
+						return
+					}
+					data, fErr = decryptAES128CBC(data, kBytes, sItem.KeyIV, sItem.Seq)
+					if fErr != nil {
+						fail(fErr)
+						return
+					}
+				}
+				if wErr := os.WriteFile(segPath(i), data, 0o600); wErr != nil {
+					fail(wErr)
+					return
+				}
+
+				progMu.Lock()
+				doneSegs++
+				totalB += int64(len(data))
+				bIdx := i * 64 / len(segments)
+				if bIdx >= 0 && bIdx < 64 {
+					buckets[bIdx] = core.BucketCompleted
+				}
+				now := time.Now()
+				if rep != nil && (doneSegs == len(segments) || now.Sub(lastRep) >= 80*time.Millisecond) {
+					lastRep = now
+					el := max(0.001, now.Sub(start).Seconds())
+					spd := int64(float64(totalB) / el)
+					rep.UpdateProgress(int64(doneSegs), spd, workers, 0, buckets, fmt.Sprintf("Media stream %d/%d segments", doneSegs, len(segments)))
+				}
+				progMu.Unlock()
 			}
-			progMu.Unlock()
 		}()
 	}
+
+	for idx := range segments {
+		select {
+		case jobs <- idx:
+		case <-segCtx.Done():
+		}
+		if segCtx.Err() != nil {
+			break
+		}
+	}
+	close(jobs)
 	wg.Wait()
+
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -372,9 +440,6 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		return firstErr
 	}
 
-	if err := os.MkdirAll(spec.SaveDir, 0o755); err != nil {
-		return err
-	}
 	tmpOut := destPath + ".siphon.part"
 	out, err := os.OpenFile(tmpOut, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -390,11 +455,21 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 			}
 		}
 	}
-	for _, ch := range chunks {
-		if _, err := out.Write(ch); err != nil {
+	copyBuf := make([]byte, 128*1024)
+	for i := range segments {
+		sf, oErr := os.Open(segPath(i))
+		if oErr != nil {
 			_ = out.Close()
 			_ = os.Remove(tmpOut)
-			return err
+			return oErr
+		}
+		_, cErr := io.CopyBuffer(out, sf, copyBuf)
+		_ = sf.Close()
+		_ = os.Remove(segPath(i))
+		if cErr != nil {
+			_ = out.Close()
+			_ = os.Remove(tmpOut)
+			return cErr
 		}
 	}
 	if err := out.Sync(); err != nil {

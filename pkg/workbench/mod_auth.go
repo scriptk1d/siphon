@@ -51,16 +51,15 @@ func renderAuthWorkspace(k *wb.Kernel) {
 		return
 	}
 
-	rulesSig := ui.NewSignalFunc(sv.Vault.ListRules(), nil)
-	sessionsSig := ui.NewSignalFunc(sv.Vault.ListSessions(), nil)
+	rulesSig := sv.AuthRulesSig
+	sessionsSig := sv.AuthSessionsSig
 
 	labelSig := ui.NewSignal("")
-	hostSig := ui.NewSignal("*.internal.example.com")
+	hostSig := ui.NewSignal("")
 	pathSig := ui.NewSignal("/")
 	schemeSig := ui.NewSignal(string(authvault.SchemeBearer))
 	userSig := ui.NewSignal("")
 	secretSig := ui.NewSignal("")
-	hdrNameSig := ui.NewSignal("X-Api-Key")
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12), s.Overflow(s.Scroll)).Children(func() {
 		card.Card(func() {
@@ -101,8 +100,16 @@ func renderAuthWorkspace(k *wb.Kernel) {
 					})
 				})
 				ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {
-					input.Field("Username / Header Key (If Applicable)", "", "", func() {
-						input.Text(userSig, input.TextOptions{Placeholder: "Optional username or header"})
+					ui.Dynamic(func() {
+						fieldLbl := "Username (Optional)"
+						ph := "Optional username"
+						if schemeSig.Get() == string(authvault.SchemeCustomHeader) {
+							fieldLbl = "Header Name"
+							ph = "e.g. X-Api-Key"
+						}
+						input.Field(fieldLbl, "", "", func() {
+							input.Text(userSig, input.TextOptions{Placeholder: ph})
+						})
 					})
 				})
 				ui.Box().Style(s.Width(0), s.Grow(2)).Children(func() {
@@ -115,9 +122,9 @@ func renderAuthWorkspace(k *wb.Kernel) {
 						sv.Toast.Push("Missing Fields", "Provide both a domain pattern and secret value", feedback.ToneWarning)
 						return
 					}
-					hName := hdrNameSig.Peek()
-					if schemeSig.Peek() == string(authvault.SchemeCustomHeader) && userSig.Peek() != "" {
-						hName = userSig.Peek()
+					hName := ""
+					if schemeSig.Peek() == string(authvault.SchemeCustomHeader) {
+						hName = fallbackStr(userSig.Peek(), "X-Api-Key")
 					}
 					sv.Vault.AddRule(authvault.DomainCredentialRule{
 						Label:      fallbackStr(labelSig.Peek(), hostSig.Peek()),

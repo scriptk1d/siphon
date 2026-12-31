@@ -23,7 +23,10 @@ import (
 	"github.com/scriptk1d/siphon/pkg/core"
 )
 
-const maxMirrorAssetBytes = 64 * 1024 * 1024 // 64 MiB cap per crawled page/asset
+const (
+	maxMirrorAssetBytes   = 64 * 1024 * 1024 // 64 MiB cap per crawled page/asset
+	defaultMaxMirrorPages = 500              // Default page/asset ceiling to guard against infinite link graphs
+)
 
 var (
 	attrLinkRe = regexp.MustCompile(`(?i)\b(href|src)\s*=\s*["']([^"'#?]+)(?:\?[^"'#]*)?["']`)
@@ -134,6 +137,10 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	if maxDepth <= 0 {
 		maxDepth = 2
 	}
+	maxPages := spec.MaxPages
+	if maxPages <= 0 {
+		maxPages = defaultMaxMirrorPages
+	}
 
 	siteSlug := core.SanitizeFileName(strings.ReplaceAll(rootURL.Host, ":", "_"), "site")
 	mirrorRoot, err := core.SafeJoinUnder(spec.SaveDir, siteSlug+"-mirror")
@@ -160,6 +167,8 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		savedFiles []string
 		totalBytes int64
 		start      = time.Now()
+		lastRep    = time.Time{}
+		buckets    = make([]core.BucketState, 64)
 	)
 
 	workers := min(max(spec.MaxConnections, 1), 16)
@@ -172,105 +181,122 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 			nextLevel []crawlNode
 			nextMu    sync.Mutex
 			wg        sync.WaitGroup
-			sem       = make(chan struct{}, workers)
 			firstErr  error
 			errOnce   sync.Once
 		)
+		poolSize := min(workers, len(currentLevel))
+		jobs := make(chan crawlNode, poolSize*2)
 
-		for _, item := range currentLevel {
-			node := item
+		for w := 0; w < poolSize; w++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-				case <-ctx.Done():
-					return
-				}
-				defer func() { <-sem }()
-
-				req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, node.u.String(), nil)
-				if rErr != nil {
-					return
-				}
-				if d.vault != nil {
-					d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
-				}
-				resp, rErr := d.client.Do(req)
-				if rErr != nil {
-					if node.depth == 0 {
-						errOnce.Do(func() { firstErr = rErr })
+				for node := range jobs {
+					if ctx.Err() != nil {
+						return
 					}
-					return
-				}
-				defer resp.Body.Close()
-				if resp.StatusCode >= 400 {
-					if node.depth == 0 {
-						errOnce.Do(func() { firstErr = fmt.Errorf("crawler: root HTTP %d", resp.StatusCode) })
+					req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, node.u.String(), nil)
+					if rErr != nil {
+						continue
 					}
-					return
-				}
-				body, rErr := io.ReadAll(io.LimitReader(resp.Body, maxMirrorAssetBytes))
-				if rErr != nil {
-					return
-				}
+					if d.vault != nil {
+						d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
+					}
+					resp, rErr := d.client.Do(req)
+					if rErr != nil {
+						if node.depth == 0 {
+							errOnce.Do(func() { firstErr = rErr })
+						}
+						continue
+					}
+					if resp.StatusCode >= 400 {
+						_ = resp.Body.Close()
+						if node.depth == 0 {
+							errOnce.Do(func() { firstErr = fmt.Errorf("crawler: root HTTP %d", resp.StatusCode) })
+						}
+						continue
+					}
+					body, rErr := io.ReadAll(io.LimitReader(resp.Body, maxMirrorAssetBytes))
+					_ = resp.Body.Close()
+					if rErr != nil {
+						continue
+					}
 
-				ct := strings.ToLower(resp.Header.Get("Content-Type"))
-				isHTML := strings.Contains(ct, "text/html") || strings.HasSuffix(node.u.Path, ".html") || node.u.Path == "" || strings.HasSuffix(node.u.Path, "/")
-				isCSS := strings.Contains(ct, "text/css") || strings.HasSuffix(node.u.Path, ".css")
+					ct := strings.ToLower(resp.Header.Get("Content-Type"))
+					isHTML := strings.Contains(ct, "text/html") || strings.HasSuffix(node.u.Path, ".html") || node.u.Path == "" || strings.HasSuffix(node.u.Path, "/")
+					isCSS := strings.Contains(ct, "text/css") || strings.HasSuffix(node.u.Path, ".css")
 
-				relPath := localRelPathForURL(node.u, isHTML)
-				outBytes := body
+					relPath := localRelPathForURL(node.u, isHTML)
+					outBytes := body
 
-				if isHTML || isCSS {
-					rewritten, links := rewriteOfflineReferences(string(body), node.u, rootURL, relPath)
-					outBytes = []byte(rewritten)
-					if node.depth < maxDepth {
-						for _, child := range links {
-							key := child.String()
-							visMu.Lock()
-							seen := visited[key]
-							if !seen {
-								visited[key] = true
-							}
-							visMu.Unlock()
-							if !seen {
-								nextMu.Lock()
-								nextLevel = append(nextLevel, crawlNode{u: child, depth: node.depth + 1})
-								nextMu.Unlock()
+					if isHTML || isCSS {
+						rewritten, links := rewriteOfflineReferences(string(body), node.u, rootURL, relPath)
+						outBytes = []byte(rewritten)
+						if node.depth < maxDepth {
+							for _, child := range links {
+								key := child.String()
+								visMu.Lock()
+								seen := visited[key] || len(visited) >= maxPages
+								if !seen {
+									visited[key] = true
+								}
+								visMu.Unlock()
+								if !seen {
+									nextMu.Lock()
+									nextLevel = append(nextLevel, crawlNode{u: child, depth: node.depth + 1})
+									nextMu.Unlock()
+								}
 							}
 						}
 					}
-				}
 
-				fullOut, jErr := core.SafeJoinUnder(mirrorRoot, relPath)
-				if jErr == nil {
-					if core.WriteFileAtomic(fullOut, outBytes, 0o644) == nil {
-						nextMu.Lock()
-						savedFiles = append(savedFiles, fullOut)
-						totalBytes += int64(len(outBytes))
-						cnt := len(savedFiles)
-						tb := totalBytes
-						nextMu.Unlock()
-
-						if rep != nil {
-							el := max(0.001, time.Since(start).Seconds())
-							buckets := make([]core.BucketState, 64)
-							for b := 0; b < min(64, cnt*4); b++ {
-								buckets[b] = core.BucketCompleted
+					fullOut, jErr := core.SafeJoinUnder(mirrorRoot, relPath)
+					if jErr == nil {
+						if core.WriteFileAtomic(fullOut, outBytes, 0o644) == nil {
+							nextMu.Lock()
+							savedFiles = append(savedFiles, fullOut)
+							totalBytes += int64(len(outBytes))
+							cnt := len(savedFiles)
+							tb := totalBytes
+							now := time.Now()
+							shouldReport := rep != nil && now.Sub(lastRep) >= 100*time.Millisecond
+							if shouldReport {
+								lastRep = now
+								for b := 0; b < min(64, cnt*4); b++ {
+									buckets[b] = core.BucketCompleted
+								}
+								el := max(0.001, now.Sub(start).Seconds())
+								rep.UpdateProgress(tb, int64(float64(tb)/el), poolSize, 0, buckets, fmt.Sprintf("Saved %d offline pages/assets (depth %d/%d)", cnt, node.depth, maxDepth))
 							}
-							rep.UpdateProgress(tb, int64(float64(tb)/el), workers, 0, buckets, fmt.Sprintf("Saved %d offline pages/assets (depth %d/%d)", cnt, node.depth, maxDepth))
+							nextMu.Unlock()
 						}
 					}
 				}
 			}()
 		}
 
+		for _, item := range currentLevel {
+			select {
+			case jobs <- item:
+			case <-ctx.Done():
+			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		close(jobs)
 		wg.Wait()
 		if firstErr != nil {
 			return firstErr
 		}
 		currentLevel = nextLevel
+	}
+
+	if rep != nil {
+		for b := range buckets {
+			buckets[b] = core.BucketCompleted
+		}
+		rep.UpdateProgress(totalBytes, 0, 0, 0, buckets, fmt.Sprintf("Saved %d offline pages/assets", len(savedFiles)))
 	}
 
 	if spec.BundleArchive {

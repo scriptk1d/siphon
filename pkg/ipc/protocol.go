@@ -102,7 +102,10 @@ func tokenPathFor(endpoint string) string {
 
 func shortUnixSocketFor(endpoint string) string {
 	sum := sha256.Sum256([]byte(endpoint))
-	return filepath.Join("/tmp", "siphon-"+hex.EncodeToString(sum[:6])+".sock")
+	dir := filepath.Join("/tmp", fmt.Sprintf("siphon-%d", os.Getuid()))
+	_ = os.MkdirAll(dir, 0o700)
+	_ = os.Chmod(dir, 0o700)
+	return filepath.Join(dir, hex.EncodeToString(sum[:6])+".sock")
 }
 
 // Server hosts the local authenticated single-instance IPC control plane.
@@ -184,7 +187,7 @@ func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *b
 		endpoint:   endpoint,
 		realSocket: realSocket,
 		token:      tok,
-		version:    "0.1.0",
+		version:    "0.1.1",
 		mgr:        mgr,
 		vault:      vault,
 		bt:         bt,
@@ -237,10 +240,12 @@ func (s *Server) Close() error {
 func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	enc := json.NewEncoder(conn)
 
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	for sc.Scan() {
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		var req RequestEnvelope
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
 			_ = enc.Encode(ResponseEnvelope{OK: false, Error: "malformed request JSON"})
@@ -436,7 +441,7 @@ func (c *Client) Call(method string, payload any, out any) error {
 	}
 
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	if !sc.Scan() {
 		if err := sc.Err(); err != nil {
 			return err

@@ -82,12 +82,12 @@ func (a *App) renderStartupSplashOverlay() {
 					}
 					el := p.Now().Sub(a.splashStart)
 					rawT = float32(el) / float32(startupSplashDuration)
-					if rawT >= 1.0 {
+					if rawT >= 1.0 || p.ReduceMotion() {
 						ui.AfterFrame(func() {
 							a.SplashActiveSig.Set(false)
 						})
 						rawT = 1.0
-					} else if !p.ReduceMotion() {
+					} else {
 						p.AnimationFrame()
 					}
 				}

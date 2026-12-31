@@ -146,9 +146,16 @@ func WriteFileAtomic(targetPath string, data []byte, perm os.FileMode) error {
 	}
 	if err := os.Rename(tmpPath, targetPath); err != nil {
 		if runtime.GOOS == "windows" {
-			_ = os.Remove(targetPath)
+			bakPath := fmt.Sprintf("%s.bak.%s", targetPath, hex.EncodeToString(suffix[:]))
+			hadTarget := os.Rename(targetPath, bakPath) == nil
 			if err2 := os.Rename(tmpPath, targetPath); err2 == nil {
+				if hadTarget {
+					_ = os.Remove(bakPath)
+				}
 				return nil
+			}
+			if hadTarget {
+				_ = os.Rename(bakPath, targetPath)
 			}
 		}
 		_ = os.Remove(tmpPath)

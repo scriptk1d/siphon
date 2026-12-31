@@ -59,14 +59,16 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 			}
 
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-					for _, c := range cats {
-						cat := c
-						ui.Dynamic(func() {
-							tasks := sv.TasksSig.Get()
-							rt := theme.ActiveRadiusTokens()
-							cnt := countMatchingCategory(tasks, cat.Key)
-							on := filterSig.Get() == cat.Key
+				ui.Dynamic(func() {
+					tasks := sv.TasksSig.Get()
+					counts := countAllCategories(tasks)
+					curFlt := filterSig.Get()
+					rt := theme.ActiveRadiusTokens()
+					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+						for _, c := range cats {
+							cat := c
+							cnt := counts[cat.Key]
+							on := curFlt == cat.Key
 
 							bg := s.Transparent
 							fg := s.Palette.TextMuted
@@ -109,8 +111,8 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 									})
 								}
 							})
-						})
-					}
+						}
+					})
 				})
 
 				// Live Speed Monitor Card with Smooth OKLab Area Sparkline
@@ -121,16 +123,16 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 					act, spd, comp := sv.Mgr.AggregateTelemetry()
 					spdColor := s.LightDark(s.Hex("#0284c7"), s.Hex("#38bdf8"))
 
-					// Build clean display curve so idle or freshly booted views still show a sleek baseline curve
-					plotVals := make([]float64, len(wave))
+					// Reuse recorded wave directly to avoid per-frame slice allocations; only synthesize on cold start.
+					plotVals := wave
 					maxV := 0.0
-					for i, v := range wave {
-						plotVals[i] = v
+					for _, v := range wave {
 						if v > maxV {
 							maxV = v
 						}
 					}
 					if maxV <= 0.001 && spd > 0 {
+						plotVals = make([]float64, len(wave))
 						curMB := float64(spd) / (1024.0 * 1024.0)
 						for i := range plotVals {
 							t := float64(i) / float64(max(1, len(plotVals)-1))
@@ -226,7 +228,7 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 	if filterSig == nil {
 		filterSig = ui.NewSignal("all")
 	}
-	searchSig := ui.NewSignal("")
+	searchSig := sv.SearchQuerySig
 
 	ui.Column().Style(
 		s.Width(s.Fill),
@@ -248,16 +250,20 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				button.SecondarySM("Resume All", func() {
-					for _, t := range sv.Mgr.List() {
-						sv.Mgr.Resume(t.Spec.ID)
-					}
-					sv.RefreshTasks()
+					go func() {
+						for _, t := range sv.Mgr.List() {
+							sv.Mgr.Resume(t.Spec.ID)
+						}
+						sv.MarkDirty()
+					}()
 				})
 				button.SecondarySM("Pause All", func() {
-					for _, t := range sv.Mgr.List() {
-						sv.Mgr.Pause(t.Spec.ID)
-					}
-					sv.RefreshTasks()
+					go func() {
+						for _, t := range sv.Mgr.List() {
+							sv.Mgr.Pause(t.Spec.ID)
+						}
+						sv.MarkDirty()
+					}()
 				})
 				button.SecondarySM("Clear Finished", func() {
 					sv.Mgr.ClearCompleted()
@@ -308,14 +314,25 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 	})
 }
 
-func countMatchingCategory(tasks []core.TaskStatusSnapshot, flt string) int {
-	n := 0
+func countAllCategories(tasks []core.TaskStatusSnapshot) map[string]int {
+	c := map[string]int{"all": len(tasks)}
 	for _, t := range tasks {
-		if matchesCategoryFilter(t, flt) {
-			n++
+		switch t.State {
+		case core.StateActive, core.StateProbing, core.StateVerifying:
+			c["active"]++
+		case core.StatePaused, core.StateQueued, core.StateFailed:
+			c["paused"]++
+		case core.StateCompleted:
+			c["completed"]++
+		}
+		switch t.Spec.Protocol {
+		case core.ProtocolBitTorrent:
+			c["torrents"]++
+		case core.ProtocolSiteMirror:
+			c["mirrors"]++
 		}
 	}
-	return n
+	return c
 }
 
 func matchesCategoryFilter(t core.TaskStatusSnapshot, flt string) bool {
@@ -386,11 +403,11 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 		pct = float32(min(100.0, float64(t.BytesDone)/float64(t.BytesTotal)*100.0))
 	}
 	isActive := t.State == core.StateActive || t.State == core.StateProbing || t.State == core.StateVerifying
-	effectsOn := sv.AppRef == nil || sv.AppRef.EffectsOnSig.Peek()
+	effectsOn := sv.AppRef == nil || sv.AppRef.EffectsOnSig.Get()
 
 	var etaText string
 	if isActive && t.SpeedBPS > 0 && t.BytesTotal > t.BytesDone {
-		sec := (t.BytesTotal - t.BytesDone) / t.SpeedBPS
+		sec := max(int64(1), (t.BytesTotal-t.BytesDone+t.SpeedBPS-1)/t.SpeedBPS)
 		etaText = transfer.FormatETA(sec) + " left"
 	} else if t.State == core.StateCompleted {
 		etaText = fallbackStr(t.Detail, "Saved to disk")
@@ -478,26 +495,23 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 				}
 
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					taskID := t.Spec.ID
 					if isActive {
 						cardIconActionBtn(IconPause, s.Palette.Text, rad.SM, func() {
-							sv.Mgr.Pause(t.Spec.ID)
-							sv.RefreshTasks()
+							go func() { sv.Mgr.Pause(taskID); sv.MarkDirty() }()
 						})
 					} else if t.State == core.StatePaused || t.State == core.StateFailed || t.State == core.StateCanceled {
 						cardIconActionBtn(IconPlay, s.Palette.Accent, rad.SM, func() {
-							sv.Mgr.Resume(t.Spec.ID)
-							sv.RefreshTasks()
+							go func() { sv.Mgr.Resume(taskID); sv.MarkDirty() }()
 						})
 					}
 					if t.State != core.StateCompleted && t.State != core.StateCanceled {
 						cardIconActionBtn(IconStop, s.LightDark(s.Hex("#dc2626"), s.Hex("#fb7185")), rad.SM, func() {
-							sv.Mgr.Cancel(t.Spec.ID)
-							sv.RefreshTasks()
+							go func() { sv.Mgr.Cancel(taskID); sv.MarkDirty() }()
 						})
 					}
 					cardIconActionBtn(icons.Trash, s.Palette.TextMuted, rad.SM, func() {
-						sv.Mgr.Remove(t.Spec.ID, false)
-						sv.RefreshTasks()
+						go func() { sv.Mgr.Remove(taskID, false); sv.MarkDirty() }()
 					})
 				})
 			})
@@ -626,7 +640,10 @@ func renderLiveSegmentMatrix(k *wb.Kernel) {
 				}
 				gap := float32(2.5)
 				cellW := max(2, (r.W-gap*float32(n-1))/float32(n))
-				pulse := float32(0.78 + 0.22*math.Sin(float64(p.Now().UnixMilli())/190.0))
+				pulse := float32(1.0)
+				if (sv.AppRef == nil || sv.AppRef.EffectsOnSig.Peek()) && !p.ReduceMotion() {
+					pulse = float32(0.78 + 0.22*math.Sin(float64(p.Now().UnixMilli())/190.0))
+				}
 
 				for i, bState := range buckets {
 					cx := r.X + float32(i)*(cellW+gap)
