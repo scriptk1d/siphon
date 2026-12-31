@@ -4,9 +4,9 @@
 package ipc
 
 import (
+	"bytes"
 	"context"
 	"os"
-	"bytes"
 	"os/exec"
 	"path/filepath"
 	"testing"

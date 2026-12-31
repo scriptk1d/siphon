@@ -238,6 +238,7 @@ func TestChaos_TC03_CrashRecoveryAndCorruptedTasksJSON(t *testing.T) {
 	}
 	mgr1.RegisterDriver(NewDriver(nil, 128*1024))
 	mgr1.SetMaxActiveTasks(1)
+	mgr1.Limiter().SetLimitBPS(128 * 1024)
 
 	s1, _ := mgr1.Submit(core.TaskSpec{URI: srv.URL + "/one.bin", MaxConnections: 4})
 	s2, _ := mgr1.Submit(core.TaskSpec{URI: srv.URL + "/two.bin", MaxConnections: 4})
@@ -247,7 +248,6 @@ func TestChaos_TC03_CrashRecoveryAndCorruptedTasksJSON(t *testing.T) {
 	// Pause s1 briefly to flush checkpoint, then simulate restart without Shutdown()
 	mgr1.Pause(s1.Spec.ID)
 	mgr1.Resume(s1.Spec.ID)
-	time.Sleep(40 * time.Millisecond)
 
 	// Simulate fresh process loading stateDir (abrupt crash)
 	mgr2, err := core.NewManager(stateDir, dlDir)
