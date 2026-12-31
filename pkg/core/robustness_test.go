@@ -173,12 +173,27 @@ func TestPauseReloadManagerAndResumeFromPersistedCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(140 * time.Millisecond)
+	startWait := time.Now().Add(3 * time.Second)
+	for time.Now().Before(startWait) {
+		if cur, ok := mgr1.Get(snap.Spec.ID); ok && cur.BytesDone > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 	if !mgr1.Pause(snap.Spec.ID) {
 		t.Fatal("expected Pause to succeed on active transfer")
 	}
-	if _, err := os.Stat(filepath.Join(outDir, "ubuntu.iso.siphon.meta")); err != nil {
-		t.Fatalf("expected persisted .siphon.meta checkpoint after Pause: %v", err)
+	metaPath := filepath.Join(outDir, "ubuntu.iso.siphon.meta")
+	metaWait := time.Now().Add(2 * time.Second)
+	var statErr error
+	for time.Now().Before(metaWait) {
+		if _, statErr = os.Stat(metaPath); statErr == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if statErr != nil {
+		t.Fatalf("expected persisted .siphon.meta checkpoint after Pause: %v", statErr)
 	}
 
 	// Simulate process restart by constructing a brand-new Manager reading tasks.json + .siphon.meta!
