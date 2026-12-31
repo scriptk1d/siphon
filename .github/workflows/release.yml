@@ -314,13 +314,16 @@ jobs:
           ls -lh release-assets/
 
       - name: Sign Firefox XPI via Mozilla AMO (optional when secrets configured)
-        if: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
         env:
           PREP_VERSION: ${{ needs.prepare.outputs.version }}
           PREP_TAG: ${{ needs.prepare.outputs.tag }}
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
+          if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
+            echo "AMO signing secrets not configured; keeping unsigned XPI."
+            exit 0
+          fi
           mkdir -p /tmp/siphon-fx-src /tmp/siphon-fx-signed
           unzip -q "release-assets/siphon-${PREP_TAG}-browser-firefox.xpi" -d /tmp/siphon-fx-src
           npx --yes web-ext@8 sign             --source-dir /tmp/siphon-fx-src             --artifacts-dir /tmp/siphon-fx-signed             --channel unlisted             --amo-metadata "" || true
