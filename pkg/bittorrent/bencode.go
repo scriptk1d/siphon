@@ -11,11 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/scriptk1d/siphon/pkg/core"
 )
+
+const maxBencodeDepth = 64
 
 // TorrentFileEntry describes one selectable file inside a single- or multi-file torrent.
 type TorrentFileEntry struct {
@@ -39,136 +42,209 @@ type MetainfoSummary struct {
 	PieceSHA1   [][20]byte         `json:"-"`
 }
 
+// parseBencodeInt parses an ASCII signed base-10 integer directly from []byte with zero heap allocations.
+func parseBencodeInt(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, errors.New("bencode: empty integer")
+	}
+	neg := false
+	idx := 0
+	if b[0] == '-' {
+		neg = true
+		idx = 1
+		if len(b) == 1 || b[1] == '0' {
+			return 0, errors.New("bencode: invalid negative zero or bare minus")
+		}
+	} else if len(b) > 1 && b[0] == '0' {
+		return 0, errors.New("bencode: leading zero in integer")
+	}
+	var val uint64
+	for ; idx < len(b); idx++ {
+		c := b[idx]
+		if c < '0' || c > '9' {
+			return 0, errors.New("bencode: non-digit in integer")
+		}
+		next := val*10 + uint64(c-'0')
+		if next < val {
+			return 0, errors.New("bencode: integer overflow")
+		}
+		val = next
+	}
+	if neg {
+		if val > 9223372036854775808 {
+			return 0, errors.New("bencode: negative integer overflow")
+		}
+		return -int64(val), nil
+	}
+	if val > 9223372036854775807 {
+		return 0, errors.New("bencode: integer overflow")
+	}
+	return int64(val), nil
+}
+
 // DecodeBencode parses a bencoded byte slice into Go primitives (int64, string, []any, map[string]any).
 func DecodeBencode(data []byte) (any, error) {
-	val, _, err := decodeAt(data, 0)
+	val, _, _, _, err := decodeAt(data, 0, 0, false)
 	return val, err
 }
 
-func decodeAt(data []byte, pos int) (any, int, error) {
+func decodeAt(data []byte, pos int, depth int, captureTopInfo bool) (val any, nextPos int, infoStart int, infoEnd int, err error) {
+	if depth > maxBencodeDepth {
+		return nil, pos, 0, 0, errors.New("bencode: maximum nesting depth exceeded")
+	}
 	if pos >= len(data) {
-		return nil, pos, errors.New("bencode: unexpected EOF")
+		return nil, pos, 0, 0, errors.New("bencode: unexpected EOF")
 	}
 	switch data[pos] {
 	case 'i':
-		end := bytes.IndexByte(data[pos:], 'e')
+		end := bytes.IndexByte(data[pos+1:], 'e')
 		if end < 0 {
-			return nil, pos, errors.New("bencode: unterminated integer")
+			return nil, pos, 0, 0, errors.New("bencode: unterminated integer")
 		}
-		n, err := strconv.ParseInt(string(data[pos+1:pos+end]), 10, 64)
-		if err != nil {
-			return nil, pos, err
+		n, pErr := parseBencodeInt(data[pos+1 : pos+1+end])
+		if pErr != nil {
+			return nil, pos, 0, 0, pErr
 		}
-		return n, pos + end + 1, nil
+		return n, pos + 1 + end + 1, 0, 0, nil
 	case 'l':
 		cur := pos + 1
-		var list []any
+		list := make([]any, 0, 4)
 		for cur < len(data) && data[cur] != 'e' {
-			item, next, err := decodeAt(data, cur)
-			if err != nil {
-				return nil, cur, err
+			item, next, _, _, dErr := decodeAt(data, cur, depth+1, false)
+			if dErr != nil {
+				return nil, cur, 0, 0, dErr
 			}
 			list = append(list, item)
 			cur = next
 		}
 		if cur >= len(data) {
-			return nil, cur, errors.New("bencode: unterminated list")
+			return nil, cur, 0, 0, errors.New("bencode: unterminated list")
 		}
-		return list, cur + 1, nil
+		return list, cur + 1, 0, 0, nil
 	case 'd':
 		cur := pos + 1
-		dict := make(map[string]any)
+		dict := make(map[string]any, 8)
 		for cur < len(data) && data[cur] != 'e' {
-			kRaw, next, err := decodeAt(data, cur)
-			if err != nil {
-				return nil, cur, err
+			kBytes, next, sErr := decodeByteSliceAt(data, cur)
+			if sErr != nil {
+				return nil, cur, 0, 0, sErr
 			}
-			kStr, ok := kRaw.(string)
-			if !ok {
-				return nil, cur, errors.New("bencode: dictionary key must be byte string")
+			kStr := string(kBytes)
+			valStart := next
+			vRaw, next2, _, _, dErr := decodeAt(data, next, depth+1, false)
+			if dErr != nil {
+				return nil, next, 0, 0, dErr
 			}
-			vRaw, next2, err := decodeAt(data, next)
-			if err != nil {
-				return nil, next, err
+			if captureTopInfo && depth == 0 && kStr == "info" {
+				infoStart = valStart
+				infoEnd = next2
 			}
 			dict[kStr] = vRaw
 			cur = next2
 		}
 		if cur >= len(data) {
-			return nil, cur, errors.New("bencode: unterminated dict")
+			return nil, cur, 0, 0, errors.New("bencode: unterminated dict")
 		}
-		return dict, cur + 1, nil
+		return dict, cur + 1, infoStart, infoEnd, nil
 	default:
-		if data[pos] < '0' || data[pos] > '9' {
-			return nil, pos, fmt.Errorf("bencode: invalid token %q at %d", data[pos], pos)
+		bSlice, next, sErr := decodeByteSliceAt(data, pos)
+		if sErr != nil {
+			return nil, pos, 0, 0, sErr
 		}
-		colon := bytes.IndexByte(data[pos:], ':')
-		if colon < 0 {
-			return nil, pos, errors.New("bencode: missing string length colon")
-		}
-		strLen, err := strconv.Atoi(string(data[pos : pos+colon]))
-		if err != nil || strLen < 0 {
-			return nil, pos, errors.New("bencode: invalid string length")
-		}
-		start := pos + colon + 1
-		if start+strLen > len(data) {
-			return nil, pos, errors.New("bencode: string exceeds buffer")
-		}
-		return string(data[start : start+strLen]), start + strLen, nil
+		return string(bSlice), next, 0, 0, nil
 	}
+}
+
+func decodeByteSliceAt(data []byte, pos int) ([]byte, int, error) {
+	if pos >= len(data) || data[pos] < '0' || data[pos] > '9' {
+		return nil, pos, fmt.Errorf("bencode: invalid string token at %d", pos)
+	}
+	colon := bytes.IndexByte(data[pos:], ':')
+	if colon <= 0 {
+		return nil, pos, errors.New("bencode: missing string length colon")
+	}
+	n64, err := parseBencodeInt(data[pos : pos+colon])
+	if err != nil || n64 < 0 || n64 > int64(len(data)) {
+		return nil, pos, errors.New("bencode: invalid string length")
+	}
+	strLen := int(n64)
+	start := pos + colon + 1
+	if start+strLen > len(data) {
+		return nil, pos, errors.New("bencode: string exceeds buffer")
+	}
+	return data[start : start+strLen], start + strLen, nil
 }
 
 // EncodeBencode serializes Go primitives (int/int64, string/[]byte, []any, map[string]any) into canonical bencode.
 func EncodeBencode(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := encodeTo(&buf, v); err != nil {
+	buf := make([]byte, 0, 256)
+	out, err := appendBencode(buf, v)
+	if err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	return out, nil
 }
 
-func encodeTo(buf *bytes.Buffer, v any) error {
+func appendBencode(dst []byte, v any) ([]byte, error) {
 	switch val := v.(type) {
 	case int:
-		fmt.Fprintf(buf, "i%de", val)
+		dst = append(dst, 'i')
+		dst = strconv.AppendInt(dst, int64(val), 10)
+		dst = append(dst, 'e')
+		return dst, nil
 	case int64:
-		fmt.Fprintf(buf, "i%de", val)
+		dst = append(dst, 'i')
+		dst = strconv.AppendInt(dst, val, 10)
+		dst = append(dst, 'e')
+		return dst, nil
 	case string:
-		fmt.Fprintf(buf, "%d:%s", len(val), val)
+		dst = strconv.AppendInt(dst, int64(len(val)), 10)
+		dst = append(dst, ':')
+		dst = append(dst, val...)
+		return dst, nil
 	case []byte:
-		fmt.Fprintf(buf, "%d:", len(val))
-		buf.Write(val)
+		dst = strconv.AppendInt(dst, int64(len(val)), 10)
+		dst = append(dst, ':')
+		dst = append(dst, val...)
+		return dst, nil
 	case []any:
-		buf.WriteByte('l')
+		dst = append(dst, 'l')
 		for _, item := range val {
-			if err := encodeTo(buf, item); err != nil {
-				return err
+			var err error
+			dst, err = appendBencode(dst, item)
+			if err != nil {
+				return nil, err
 			}
 		}
-		buf.WriteByte('e')
+		dst = append(dst, 'e')
+		return dst, nil
 	case map[string]any:
-		buf.WriteByte('d')
+		dst = append(dst, 'd')
 		keys := make([]string, 0, len(val))
 		for k := range val {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			fmt.Fprintf(buf, "%d:%s", len(k), k)
-			if err := encodeTo(buf, val[k]); err != nil {
-				return err
+			dst = strconv.AppendInt(dst, int64(len(k)), 10)
+			dst = append(dst, ':')
+			dst = append(dst, k...)
+			var err error
+			dst, err = appendBencode(dst, val[k])
+			if err != nil {
+				return nil, err
 			}
 		}
-		buf.WriteByte('e')
+		dst = append(dst, 'e')
+		return dst, nil
 	default:
-		return fmt.Errorf("bencode: unsupported type %T", v)
+		return nil, fmt.Errorf("bencode: unsupported type %T", v)
 	}
-	return nil
 }
 
-// InspectTorrentBytes parses a .torrent metainfo buffer and computes canonical v1/v2 info-hashes.
+// InspectTorrentBytes parses a .torrent metainfo buffer and hashes the exact raw info span in single-pass zero-reencode fashion.
 func InspectTorrentBytes(raw []byte) (MetainfoSummary, error) {
-	rootAny, err := DecodeBencode(raw)
+	rootAny, _, infoStart, infoEnd, err := decodeAt(raw, 0, 0, true)
 	if err != nil {
 		return MetainfoSummary{}, err
 	}
@@ -177,30 +253,27 @@ func InspectTorrentBytes(raw []byte) (MetainfoSummary, error) {
 		return MetainfoSummary{}, errors.New("bittorrent: root metainfo is not a dictionary")
 	}
 	infoMap, ok := root["info"].(map[string]any)
-	if !ok {
+	if !ok || infoEnd <= infoStart || infoEnd > len(raw) {
 		return MetainfoSummary{}, errors.New("bittorrent: missing info dictionary")
 	}
-	infoRaw, err := EncodeBencode(infoMap)
-	if err != nil {
-		return MetainfoSummary{}, err
-	}
+	infoRaw := raw[infoStart:infoEnd]
 
 	s1 := sha1.Sum(infoRaw)
 	s2 := sha256.Sum256(infoRaw)
+	safeName := core.SanitizeFileName(strField(infoMap, "name"), "torrent-bundle")
 	meta := MetainfoSummary{
-		Name:       strField(infoMap, "name"),
+		Name:       safeName,
 		InfoHashV1: hex.EncodeToString(s1[:]),
 		InfoHashV2: hex.EncodeToString(s2[:]),
 	}
-	if pl, ok := infoMap["piece length"].(int64); ok {
+	if pl, ok := infoMap["piece length"].(int64); ok && pl > 0 {
 		meta.PieceLength = pl
 	}
 	if piecesRaw, ok := infoMap["pieces"].(string); ok && len(piecesRaw)%20 == 0 {
 		meta.PieceCount = len(piecesRaw) / 20
+		meta.PieceSHA1 = make([][20]byte, meta.PieceCount)
 		for i := 0; i < meta.PieceCount; i++ {
-			var h [20]byte
-			copy(h[:], piecesRaw[i*20:(i+1)*20])
-			meta.PieceSHA1 = append(meta.PieceSHA1, h)
+			copy(meta.PieceSHA1[i][:], piecesRaw[i*20:(i+1)*20])
 		}
 	}
 
@@ -218,7 +291,6 @@ func InspectTorrentBytes(raw []byte) (MetainfoSummary, error) {
 			}
 		}
 	}
-	// BEP-19 url-list (string or list of strings)
 	switch ul := root["url-list"].(type) {
 	case string:
 		if ul != "" {
@@ -232,7 +304,7 @@ func InspectTorrentBytes(raw []byte) (MetainfoSummary, error) {
 		}
 	}
 
-	if length, ok := infoMap["length"].(int64); ok {
+	if length, ok := infoMap["length"].(int64); ok && length >= 0 {
 		meta.TotalBytes = length
 		meta.Files = []TorrentFileEntry{{
 			Index:    0,
@@ -241,19 +313,28 @@ func InspectTorrentBytes(raw []byte) (MetainfoSummary, error) {
 			Selected: true,
 		}}
 	} else if filesList, ok := infoMap["files"].([]any); ok {
+		meta.Files = make([]TorrentFileEntry, 0, len(filesList))
 		for idx, item := range filesList {
 			fMap, ok := item.(map[string]any)
 			if !ok {
 				continue
 			}
 			fLen, _ := fMap["length"].(int64)
-			var parts []string
-			if pList, ok := fMap["path"].([]any); ok {
-				for _, seg := range pList {
-					if ps, ok := seg.(string); ok && ps != "" {
-						parts = append(parts, filepath.Base(ps))
-					}
+			if fLen < 0 {
+				return MetainfoSummary{}, errors.New("bittorrent: negative file length in metainfo")
+			}
+			pList, _ := fMap["path"].([]any)
+			if len(pList) == 0 {
+				return MetainfoSummary{}, errors.New("bittorrent: empty file path in metainfo")
+			}
+			parts := make([]string, 0, len(pList))
+			for _, seg := range pList {
+				ps, _ := seg.(string)
+				trimmed := strings.TrimSpace(ps)
+				if trimmed == "" || trimmed == "." || trimmed == ".." || strings.ContainsAny(trimmed, `/\`) {
+					return MetainfoSummary{}, fmt.Errorf("bittorrent: unsafe path component %q in metainfo", ps)
 				}
+				parts = append(parts, core.SanitizeFileName(trimmed, "part"))
 			}
 			relPath := strings.Join(parts, "/")
 			meta.TotalBytes += fLen
@@ -277,17 +358,26 @@ func ParseMagnetURI(raw string) (MetainfoSummary, error) {
 	q := u.Query()
 	var meta MetainfoSummary
 	for _, xt := range q["xt"] {
-		low := strings.ToLower(xt)
+		low := strings.ToLower(strings.TrimSpace(xt))
 		if strings.HasPrefix(low, "urn:btih:") {
-			meta.InfoHashV1 = strings.TrimPrefix(low, "urn:btih:")
+			h := strings.TrimPrefix(low, "urn:btih:")
+			if len(h) == 40 || len(h) == 32 {
+				meta.InfoHashV1 = h
+			}
 		} else if strings.HasPrefix(low, "urn:btmh:1220") {
-			meta.InfoHashV2 = strings.TrimPrefix(low, "urn:btmh:1220")
+			h := strings.TrimPrefix(low, "urn:btmh:1220")
+			if len(h) == 64 {
+				meta.InfoHashV2 = h
+			}
 		}
 	}
 	if meta.InfoHashV1 == "" && meta.InfoHashV2 == "" {
-		return MetainfoSummary{}, errors.New("bittorrent: magnet URI missing urn:btih or urn:btmh topic")
+		return MetainfoSummary{}, errors.New("bittorrent: magnet URI missing valid urn:btih or urn:btmh hash")
 	}
-	meta.Name = q.Get("dn")
+	rawDN := q.Get("dn")
+	if rawDN != "" {
+		meta.Name = core.SanitizeFileName(rawDN, "")
+	}
 	if meta.Name == "" {
 		if meta.InfoHashV1 != "" {
 			meta.Name = "magnet-" + meta.InfoHashV1[:min(12, len(meta.InfoHashV1))]
@@ -296,7 +386,9 @@ func ParseMagnetURI(raw string) (MetainfoSummary, error) {
 		}
 	}
 	if xl := q.Get("xl"); xl != "" {
-		meta.TotalBytes, _ = strconv.ParseInt(xl, 10, 64)
+		if n, pErr := strconv.ParseInt(xl, 10, 64); pErr == nil && n >= 0 {
+			meta.TotalBytes = n
+		}
 	}
 	for _, tr := range q["tr"] {
 		if tr != "" && !containsStr(meta.Trackers, tr) {

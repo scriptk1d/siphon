@@ -1,0 +1,1527 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 450" width="1200" height="450">
+<rect width="1200" height="450" fill="#0b1222"/>
+<text x="18" y="28" fill="#f8fafc" font-family="monospace" font-size="16" font-weight="bold">Siphon CPU Flamegraph (Post-Optimization · CGO_ENABLED=0 GOEXPERIMENT=simd)</text>
+<text x="18" y="48" fill="#94a3b8" font-family="monospace" font-size="12">Total sampled CPU time: 4.02s · 8-Stream Throughput: 501.6 MB/s (+42.9%) · RateLimiter FastPath: 0.70 ns/op</text>
+<rect x="560" y="16" width="10" height="10" fill="#10b981"/>
+<text x="574" y="25" fill="#cbd5e1" font-family="monospace" font-size="10.5">siphon/core</text>
+<rect x="664" y="16" width="10" height="10" fill="#06b6d4"/>
+<text x="678" y="25" fill="#cbd5e1" font-family="monospace" font-size="10.5">siphon/segmented</text>
+<rect x="768" y="16" width="10" height="10" fill="#f59e0b"/>
+<text x="782" y="25" fill="#cbd5e1" font-family="monospace" font-size="10.5">siphon/bittorrent</text>
+<rect x="872" y="16" width="10" height="10" fill="#38bdf8"/>
+<text x="886" y="25" fill="#cbd5e1" font-family="monospace" font-size="10.5">net/http</text>
+<rect x="976" y="16" width="10" height="10" fill="#a78bfa"/>
+<text x="990" y="25" fill="#cbd5e1" font-family="monospace" font-size="10.5">crypto/sha</text>
+<rect x="1080" y="16" width="10" height="10" fill="#fb7185"/>
+<text x="1094" y="25" fill="#cbd5e1" font-family="monospace" font-size="10.5">runtime/syscall</text>
+<g><title>all — 4020.00 ms (100.0%)</title>
+<rect x="16.0" y="402.0" width="1167.0" height="22" fill="#334155" opacity="0.94"/>
+<text x="21.0" y="417.0" fill="#f8fafc" font-family="monospace" font-size="11" font-weight="bold">all</text>
+</g>
+<g><title>testing.(*B).launch — 1630.00 ms (40.5%)</title>
+<rect x="16.0" y="378.0" width="472.6" height="22" fill="#22d3ee" opacity="0.94"/>
+<text x="21.0" y="393.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">testing.(*B).launch</text>
+</g>
+<g><title>testing.(*B).runN — 1630.00 ms (40.5%)</title>
+<rect x="16.0" y="354.0" width="472.6" height="22" fill="#34d399" opacity="0.94"/>
+<text x="21.0" y="369.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">testing.(*B).runN</text>
+</g>
+<g><title>siphon/pkg/core_test.BenchmarkSegmentPlannerBisectAndBuckets — 890.00 ms (22.1%)</title>
+<rect x="16.0" y="330.0" width="257.6" height="22" fill="#10b981" opacity="0.94"/>
+<text x="21.0" y="345.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">core_test.BenchmarkSegmentPlannerBis…</text>
+</g>
+<g><title>siphon/pkg/core.(*SegmentPlanner).Advance — 800.00 ms (19.9%)</title>
+<rect x="16.0" y="306.0" width="231.4" height="22" fill="#10b981" opacity="0.94"/>
+<text x="21.0" y="321.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">core.(*SegmentPlanner).Advance</text>
+</g>
+<g><title>sync.(*Mutex).Unlock — 220.00 ms (5.5%)</title>
+<rect x="16.0" y="282.0" width="62.9" height="22" fill="#facc15" opacity="0.94"/>
+<text x="21.0" y="297.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">sync.(*…</text>
+</g>
+<g><title>internal/sync.(*Mutex).Unlock — 220.00 ms (5.5%)</title>
+<rect x="16.0" y="258.0" width="62.9" height="22" fill="#34d399" opacity="0.94"/>
+<text x="21.0" y="273.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">sync.(*…</text>
+</g>
+<g><title>sync.(*Mutex).Lock — 10.00 ms (0.2%)</title>
+<rect x="79.9" y="282.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>runtime.growslice — 20.00 ms (0.5%)</title>
+<rect x="248.4" y="306.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 20.00 ms (0.5%)</title>
+<rect x="248.4" y="282.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoScanSC7 — 10.00 ms (0.2%)</title>
+<rect x="248.4" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="248.4" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="248.4" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).cacheSpan — 10.00 ms (0.2%)</title>
+<rect x="248.4" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).refillAllocCache — 10.00 ms (0.2%)</title>
+<rect x="248.4" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoscan — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).cacheSpan — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).grow — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mheap).alloc — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.systemstack — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mheap).alloc.func1 — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mheap).allocSpan — 10.00 ms (0.2%)</title>
+<rect x="251.3" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/core.NewSegmentPlanner — 10.00 ms (0.2%)</title>
+<rect x="254.2" y="306.0" width="1.9" height="22" fill="#10b981" opacity="0.94"/>
+</g>
+<g><title>runtime.makeslice — 10.00 ms (0.2%)</title>
+<rect x="254.2" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="254.2" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoscan — 10.00 ms (0.2%)</title>
+<rect x="254.2" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.memclrNoHeapPointers — 10.00 ms (0.2%)</title>
+<rect x="254.2" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/core.(*SegmentPlanner).ClaimOrBisect — 10.00 ms (0.2%)</title>
+<rect x="257.2" y="306.0" width="1.9" height="22" fill="#10b981" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/core.(*SegmentPlanner).RenderBuckets — 10.00 ms (0.2%)</title>
+<rect x="260.1" y="306.0" width="1.9" height="22" fill="#10b981" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/core.(*SegmentPlanner).RenderBucketsInto — 10.00 ms (0.2%)</title>
+<rect x="260.1" y="282.0" width="1.9" height="22" fill="#10b981" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/core_test.BenchmarkBencodeInspectTorrent — 710.00 ms (17.7%)</title>
+<rect x="274.6" y="330.0" width="205.3" height="22" fill="#10b981" opacity="0.94"/>
+<text x="279.6" y="345.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">core_test.BenchmarkBencodeIn…</text>
+</g>
+<g><title>siphon/pkg/bittorrent.InspectTorrentBytes — 710.00 ms (17.7%)</title>
+<rect x="274.6" y="306.0" width="205.3" height="22" fill="#f59e0b" opacity="0.94"/>
+<text x="279.6" y="321.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">bittorrent.InspectTorrentByt…</text>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeAt — 410.00 ms (10.2%)</title>
+<rect x="274.6" y="282.0" width="118.1" height="22" fill="#f59e0b" opacity="0.94"/>
+<text x="279.6" y="297.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">bittorrent.deco…</text>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeAt — 350.00 ms (8.7%)</title>
+<rect x="274.6" y="258.0" width="100.7" height="22" fill="#f59e0b" opacity="0.94"/>
+<text x="279.6" y="273.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">bittorrent.d…</text>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeAt — 290.00 ms (7.2%)</title>
+<rect x="274.6" y="234.0" width="83.3" height="22" fill="#f59e0b" opacity="0.94"/>
+<text x="279.6" y="249.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">bittorrent…</text>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeAt — 210.00 ms (5.2%)</title>
+<rect x="274.6" y="210.0" width="60.0" height="22" fill="#f59e0b" opacity="0.94"/>
+<text x="279.6" y="225.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">bittor…</text>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeAt — 90.00 ms (2.2%)</title>
+<rect x="274.6" y="186.0" width="25.1" height="22" fill="#f59e0b" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeAt — 50.00 ms (1.2%)</title>
+<rect x="274.6" y="162.0" width="13.5" height="22" fill="#f59e0b" opacity="0.94"/>
+</g>
+<g><title>runtime.convTstring — 30.00 ms (0.7%)</title>
+<rect x="274.6" y="138.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 30.00 ms (0.7%)</title>
+<rect x="274.6" y="114.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC2 — 30.00 ms (0.7%)</title>
+<rect x="274.6" y="90.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.acquirem — 10.00 ms (0.2%)</title>
+<rect x="274.6" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeByteSliceAt — 20.00 ms (0.5%)</title>
+<rect x="283.3" y="138.0" width="4.8" height="22" fill="#f59e0b" opacity="0.94"/>
+</g>
+<g><title>runtime.convT64 — 20.00 ms (0.5%)</title>
+<rect x="289.1" y="162.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 20.00 ms (0.5%)</title>
+<rect x="289.1" y="138.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcTinySC2 — 10.00 ms (0.2%)</title>
+<rect x="289.1" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.convTslice — 10.00 ms (0.2%)</title>
+<rect x="294.9" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="294.9" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC3 — 10.00 ms (0.2%)</title>
+<rect x="294.9" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="294.9" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="294.9" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.makeslice — 10.00 ms (0.2%)</title>
+<rect x="297.8" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="297.8" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC6 — 10.00 ms (0.2%)</title>
+<rect x="297.8" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanSlowPath — 10.00 ms (0.2%)</title>
+<rect x="297.8" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcmarknewobject — 10.00 ms (0.2%)</title>
+<rect x="297.8" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mapassign_faststr — 60.00 ms (1.5%)</title>
+<rect x="300.7" y="186.0" width="16.4" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.(*Map).growToSmall — 40.00 ms (1.0%)</title>
+<rect x="300.7" y="162.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.newGroups — 40.00 ms (1.0%)</title>
+<rect x="300.7" y="138.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.newarray — 40.00 ms (1.0%)</title>
+<rect x="300.7" y="114.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.newarray — 40.00 ms (1.0%)</title>
+<rect x="300.7" y="90.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 40.00 ms (1.0%)</title>
+<rect x="300.7" y="66.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.memHashAES — 10.00 ms (0.2%)</title>
+<rect x="312.4" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.(*Map).putSlotSmallFastStr — 10.00 ms (0.2%)</title>
+<rect x="315.3" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.makemap_small — 30.00 ms (0.7%)</title>
+<rect x="318.2" y="186.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.NewEmptyMap — 30.00 ms (0.7%)</title>
+<rect x="318.2" y="162.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.newobject — 30.00 ms (0.7%)</title>
+<rect x="318.2" y="138.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 30.00 ms (0.7%)</title>
+<rect x="318.2" y="114.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC5 — 30.00 ms (0.7%)</title>
+<rect x="318.2" y="90.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="318.2" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeByteSliceAt — 20.00 ms (0.5%)</title>
+<rect x="326.9" y="186.0" width="4.8" height="22" fill="#f59e0b" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/bittorrent.parseBencodeInt — 10.00 ms (0.2%)</title>
+<rect x="326.9" y="162.0" width="1.9" height="22" fill="#f59e0b" opacity="0.94"/>
+</g>
+<g><title>bytes.IndexByte — 10.00 ms (0.2%)</title>
+<rect x="329.8" y="162.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>indexbytebody — 10.00 ms (0.2%)</title>
+<rect x="329.8" y="138.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>runtime.slicebytetostring — 40.00 ms (1.0%)</title>
+<rect x="335.6" y="210.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 40.00 ms (1.0%)</title>
+<rect x="335.6" y="186.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoscan — 20.00 ms (0.5%)</title>
+<rect x="335.6" y="162.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="335.6" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="335.6" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).cacheSpan — 10.00 ms (0.2%)</title>
+<rect x="335.6" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).grow — 10.00 ms (0.2%)</title>
+<rect x="335.6" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoScanSC5 — 10.00 ms (0.2%)</title>
+<rect x="341.4" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoScanSC4 — 10.00 ms (0.2%)</title>
+<rect x="344.3" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.getMCache — 10.00 ms (0.2%)</title>
+<rect x="344.3" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.convTstring — 30.00 ms (0.7%)</title>
+<rect x="347.2" y="210.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 30.00 ms (0.7%)</title>
+<rect x="347.2" y="186.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC2 — 30.00 ms (0.7%)</title>
+<rect x="347.2" y="162.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanSlowPath — 10.00 ms (0.2%)</title>
+<rect x="347.2" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcmarknewobject — 10.00 ms (0.2%)</title>
+<rect x="347.2" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/bittorrent.decodeByteSliceAt — 10.00 ms (0.2%)</title>
+<rect x="355.9" y="210.0" width="1.9" height="22" fill="#f59e0b" opacity="0.94"/>
+</g>
+<g><title>runtime.makemap_small — 20.00 ms (0.5%)</title>
+<rect x="358.8" y="234.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.NewEmptyMap — 20.00 ms (0.5%)</title>
+<rect x="358.8" y="210.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.newobject — 20.00 ms (0.5%)</title>
+<rect x="358.8" y="186.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 20.00 ms (0.5%)</title>
+<rect x="358.8" y="162.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC5 — 20.00 ms (0.5%)</title>
+<rect x="358.8" y="138.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="358.8" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="358.8" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).cacheSpan — 10.00 ms (0.2%)</title>
+<rect x="358.8" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mapassign_faststr — 10.00 ms (0.2%)</title>
+<rect x="364.7" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.memHashAES — 10.00 ms (0.2%)</title>
+<rect x="364.7" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.makeslice — 10.00 ms (0.2%)</title>
+<rect x="367.6" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="367.6" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC6 — 10.00 ms (0.2%)</title>
+<rect x="367.6" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.convTstring — 10.00 ms (0.2%)</title>
+<rect x="370.5" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.slicebytetostring — 30.00 ms (0.7%)</title>
+<rect x="376.3" y="258.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 30.00 ms (0.7%)</title>
+<rect x="376.3" y="234.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcTinySC2 — 30.00 ms (0.7%)</title>
+<rect x="376.3" y="210.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="376.3" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).nextFreeIndex — 10.00 ms (0.2%)</title>
+<rect x="376.3" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).refillAllocCache — 10.00 ms (0.2%)</title>
+<rect x="376.3" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mapassign_faststr — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.(*Map).growToSmall — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.newGroups — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.newarray — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.newarray — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeader — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.makeSpanClass — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.bool2int — 10.00 ms (0.2%)</title>
+<rect x="385.0" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.makemap_small — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.NewEmptyMap — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.newobject — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC5 — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*gcControllerState).update — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/atomic.(*Uint64).Add — 10.00 ms (0.2%)</title>
+<rect x="387.9" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/core.SanitizeFileName — 130.00 ms (3.2%)</title>
+<rect x="393.7" y="282.0" width="36.8" height="22" fill="#10b981" opacity="0.94"/>
+</g>
+<g><title>strings.(*Builder).Grow — 50.00 ms (1.2%)</title>
+<rect x="393.7" y="258.0" width="13.5" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>strings.(*Builder).grow — 50.00 ms (1.2%)</title>
+<rect x="393.7" y="234.0" width="13.5" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>internal/bytealg.MakeNoZero — 50.00 ms (1.2%)</title>
+<rect x="393.7" y="210.0" width="13.5" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 40.00 ms (1.0%)</title>
+<rect x="393.7" y="186.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoScanSC2 — 20.00 ms (0.5%)</title>
+<rect x="393.7" y="162.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoScanSC4 — 10.00 ms (0.2%)</title>
+<rect x="399.5" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcStart — 10.00 ms (0.2%)</title>
+<rect x="399.5" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.systemstack — 10.00 ms (0.2%)</title>
+<rect x="399.5" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcStart.func3 — 10.00 ms (0.2%)</title>
+<rect x="399.5" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.finishsweep_m — 10.00 ms (0.2%)</title>
+<rect x="399.5" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcTinySC2 — 10.00 ms (0.2%)</title>
+<rect x="402.4" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.roundupsize — 10.00 ms (0.2%)</title>
+<rect x="405.3" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>strings.Trim — 30.00 ms (0.7%)</title>
+<rect x="408.2" y="258.0" width="7.7" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>strings.makeASCIISet — 10.00 ms (0.2%)</title>
+<rect x="408.2" y="234.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>runtime.asyncPreempt — 10.00 ms (0.2%)</title>
+<rect x="408.2" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>strings.ToUpper — 20.00 ms (0.5%)</title>
+<rect x="417.0" y="258.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>strings.(*Builder).WriteRune — 20.00 ms (0.5%)</title>
+<rect x="422.8" y="258.0" width="4.8" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>gcWriteBarrier — 10.00 ms (0.2%)</title>
+<rect x="422.8" y="234.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>runtime.wbBufFlush — 10.00 ms (0.2%)</title>
+<rect x="422.8" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.systemstack — 10.00 ms (0.2%)</title>
+<rect x="422.8" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.wbBufFlush.func1 — 10.00 ms (0.2%)</title>
+<rect x="422.8" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.wbBufFlush1 — 10.00 ms (0.2%)</title>
+<rect x="422.8" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>strings.TrimSpace — 10.00 ms (0.2%)</title>
+<rect x="428.6" y="258.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>crypto/sha1.Sum — 40.00 ms (1.0%)</title>
+<rect x="431.5" y="282.0" width="10.6" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/sha1.(*digest).Write — 30.00 ms (0.7%)</title>
+<rect x="431.5" y="258.0" width="7.7" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/sha1.block — 30.00 ms (0.7%)</title>
+<rect x="431.5" y="234.0" width="7.7" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/sha1.blockSHANI — 30.00 ms (0.7%)</title>
+<rect x="431.5" y="210.0" width="7.7" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/sha1.(*digest).checkSum — 10.00 ms (0.2%)</title>
+<rect x="440.2" y="258.0" width="1.9" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>strings.Join — 30.00 ms (0.7%)</title>
+<rect x="443.1" y="282.0" width="7.7" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>strings.(*Builder).Grow — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="258.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>strings.(*Builder).grow — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="234.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>internal/bytealg.MakeNoZero — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="210.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoScanSC2 — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).cacheSpan — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).grow — 10.00 ms (0.2%)</title>
+<rect x="443.1" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mapaccess1_faststr — 30.00 ms (0.7%)</title>
+<rect x="451.8" y="282.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mapaccess2_faststr — 30.00 ms (0.7%)</title>
+<rect x="451.8" y="258.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.(*Map).getWithoutKeySmallFastStr — 30.00 ms (0.7%)</title>
+<rect x="451.8" y="234.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/maps.memHashAES — 20.00 ms (0.5%)</title>
+<rect x="451.8" y="210.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>encoding/hex.EncodeToString — 20.00 ms (0.5%)</title>
+<rect x="460.5" y="282.0" width="4.8" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>runtime.makeslice — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallNoScanSC5 — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).cacheSpan — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).grow — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).initHeapBits — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).initInlineMarkBits — 10.00 ms (0.2%)</title>
+<rect x="460.5" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.slicebytetostring — 10.00 ms (0.2%)</title>
+<rect x="463.4" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.memmove — 10.00 ms (0.2%)</title>
+<rect x="463.4" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>crypto/sha256.Sum256 — 20.00 ms (0.5%)</title>
+<rect x="466.3" y="282.0" width="4.8" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/internal/fips140/sha256.(*Digest).Sum — 10.00 ms (0.2%)</title>
+<rect x="466.3" y="258.0" width="1.9" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/internal/fips140/sha256.(*Digest).checkSum — 10.00 ms (0.2%)</title>
+<rect x="466.3" y="234.0" width="1.9" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/internal/fips140/sha256.(*Digest).Write — 10.00 ms (0.2%)</title>
+<rect x="466.3" y="210.0" width="1.9" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>runtime.memmove — 10.00 ms (0.2%)</title>
+<rect x="466.3" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>crypto/internal/fips140/sha256.(*Digest).Write — 10.00 ms (0.2%)</title>
+<rect x="469.3" y="258.0" width="1.9" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/internal/fips140/sha256.block — 10.00 ms (0.2%)</title>
+<rect x="469.3" y="234.0" width="1.9" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>crypto/internal/fips140/sha256.blockSHANI — 10.00 ms (0.2%)</title>
+<rect x="469.3" y="210.0" width="1.9" height="22" fill="#a78bfa" opacity="0.94"/>
+</g>
+<g><title>runtime.growslice — 10.00 ms (0.2%)</title>
+<rect x="472.2" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="472.2" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeaderSC2 — 10.00 ms (0.2%)</title>
+<rect x="472.2" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>strings.TrimSpace — 10.00 ms (0.2%)</title>
+<rect x="475.1" y="282.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/core_test.BenchmarkSegmentedWorkStealing8Streams — 30.00 ms (0.7%)</title>
+<rect x="480.9" y="330.0" width="7.7" height="22" fill="#10b981" opacity="0.94"/>
+</g>
+<g><title>siphon/pkg/engine/segmented.(*Driver).Execute — 20.00 ms (0.5%)</title>
+<rect x="480.9" y="306.0" width="4.8" height="22" fill="#06b6d4" opacity="0.94"/>
+</g>
+<g><title>os.OpenFile — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="282.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>os.openFileNolog — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="258.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>os.ignoringEINTR — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="234.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>os.openFileNolog.func1 — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="210.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>os.open — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="186.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>syscall.Open — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.openat — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.Syscall6 — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.RawSyscall6 — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/syscall/linux.Syscall6 — 10.00 ms (0.2%)</title>
+<rect x="480.9" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>os.(*File).Close — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="282.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>os.(*file).close — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="258.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Close — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="234.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).decref — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="210.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).destroy — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="186.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*SysFile).destroy — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="162.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>syscall.Close — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.Syscall — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.RawSyscall6 — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/syscall/linux.Syscall6 — 10.00 ms (0.2%)</title>
+<rect x="483.8" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http/httptest.NewServer — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="306.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http/httptest.NewUnstartedServer — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="282.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http/httptest.newLocalListener — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="258.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.Listen — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="234.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net.(*ListenConfig).Listen — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="210.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net.(*sysListener).listenMPTCP — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="186.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>net.(*sysListener).listenTCP — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="162.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net.(*sysListener).listenTCPProto — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="138.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net.internetSocket — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="114.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net.socket — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="90.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).listenStream — 10.00 ms (0.2%)</title>
+<rect x="486.7" y="66.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>testing.(*B).RunParallel.func1 — 1520.00 ms (37.8%)</title>
+<rect x="489.6" y="378.0" width="440.6" height="22" fill="#22d3ee" opacity="0.94"/>
+<text x="494.6" y="393.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">testing.(*B).RunParallel.func1</text>
+</g>
+<g><title>siphon/pkg/core_test.BenchmarkRateLimiterUnlimitedFastPath.func1 — 1520.00 ms (37.8%)</title>
+<rect x="489.6" y="354.0" width="440.6" height="22" fill="#10b981" opacity="0.94"/>
+<text x="494.6" y="369.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">core_test.BenchmarkRateLimiterUnlimitedFastPath.func1</text>
+</g>
+<g><title>testing.(*PB).Next — 790.00 ms (19.7%)</title>
+<rect x="489.6" y="330.0" width="228.5" height="22" fill="#34d399" opacity="0.94"/>
+<text x="494.6" y="345.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">testing.(*PB).Next</text>
+</g>
+<g><title>siphon/pkg/core.(*RateLimiter).WaitN — 560.00 ms (13.9%)</title>
+<rect x="719.1" y="330.0" width="161.7" height="22" fill="#10b981" opacity="0.94"/>
+<text x="724.1" y="345.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">core.(*RateLimiter).Wa…</text>
+</g>
+<g><title>siphon/pkg/engine/segmented.(*Driver).Execute.func3 — 270.00 ms (6.7%)</title>
+<rect x="931.2" y="378.0" width="77.4" height="22" fill="#06b6d4" opacity="0.94"/>
+<text x="936.2" y="393.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">segmented…</text>
+</g>
+<g><title>siphon/pkg/engine/segmented.(*Driver).transferSpanWithRetry — 270.00 ms (6.7%)</title>
+<rect x="931.2" y="354.0" width="77.4" height="22" fill="#06b6d4" opacity="0.94"/>
+<text x="936.2" y="369.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">segmented…</text>
+</g>
+<g><title>siphon/pkg/engine/segmented.(*Driver).streamRangeAttempt — 270.00 ms (6.7%)</title>
+<rect x="931.2" y="330.0" width="77.4" height="22" fill="#06b6d4" opacity="0.94"/>
+<text x="936.2" y="345.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">segmented…</text>
+</g>
+<g><title>os.(*File).WriteAt — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="306.0" width="33.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>os.(*File).pwrite — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="282.0" width="33.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Pwrite — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="258.0" width="33.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>syscall.Pwrite — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="234.0" width="33.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.pwrite — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="210.0" width="33.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.Syscall6 — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="186.0" width="33.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.RawSyscall6 — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="162.0" width="33.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/syscall/linux.Syscall6 — 120.00 ms (3.0%)</title>
+<rect x="931.2" y="138.0" width="33.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.(*bodyEOFSignal).Read — 90.00 ms (2.2%)</title>
+<rect x="966.1" y="306.0" width="25.1" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*body).Read — 90.00 ms (2.2%)</title>
+<rect x="966.1" y="282.0" width="25.1" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*body).readLocked — 90.00 ms (2.2%)</title>
+<rect x="966.1" y="258.0" width="25.1" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>io.(*LimitedReader).Read — 90.00 ms (2.2%)</title>
+<rect x="966.1" y="234.0" width="25.1" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>bufio.(*Reader).Read — 90.00 ms (2.2%)</title>
+<rect x="966.1" y="210.0" width="25.1" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).Read — 80.00 ms (2.0%)</title>
+<rect x="966.1" y="186.0" width="22.2" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.(*conn).Read — 80.00 ms (2.0%)</title>
+<rect x="966.1" y="162.0" width="22.2" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).Read — 80.00 ms (2.0%)</title>
+<rect x="966.1" y="138.0" width="22.2" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Read — 80.00 ms (2.0%)</title>
+<rect x="966.1" y="114.0" width="22.2" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>internal/poll.ignoringEINTRIO — 80.00 ms (2.0%)</title>
+<rect x="966.1" y="90.0" width="22.2" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>syscall.Read — 80.00 ms (2.0%)</title>
+<rect x="966.1" y="66.0" width="22.2" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.memmove — 10.00 ms (0.2%)</title>
+<rect x="989.3" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.NewRequestWithContext — 30.00 ms (0.7%)</title>
+<rect x="992.2" y="306.0" width="7.7" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/url.Parse — 30.00 ms (0.7%)</title>
+<rect x="992.2" y="282.0" width="7.7" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>net/url.parse — 30.00 ms (0.7%)</title>
+<rect x="992.2" y="258.0" width="7.7" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>runtime.newobject — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgc — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mallocgcSmallScanNoHeader — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).nextFree — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).refill — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).cacheSpan — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcentral).grow — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).initHeapBits — 10.00 ms (0.2%)</title>
+<rect x="992.2" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>strings.Cut — 10.00 ms (0.2%)</title>
+<rect x="995.1" y="234.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>internal/stringslite.Cut — 10.00 ms (0.2%)</title>
+<rect x="995.1" y="210.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>internal/stringslite.Index — 10.00 ms (0.2%)</title>
+<rect x="995.1" y="186.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>internal/stringslite.IndexByte — 10.00 ms (0.2%)</title>
+<rect x="995.1" y="162.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net/url.parseAuthority — 10.00 ms (0.2%)</title>
+<rect x="998.0" y="234.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net/url.parseHost — 10.00 ms (0.2%)</title>
+<rect x="998.0" y="210.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>strings.LastIndex — 10.00 ms (0.2%)</title>
+<rect x="998.0" y="186.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/bytealg.LastIndexByteString — 10.00 ms (0.2%)</title>
+<rect x="998.0" y="162.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Client).Do — 20.00 ms (0.5%)</title>
+<rect x="1001.0" y="306.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Client).do — 20.00 ms (0.5%)</title>
+<rect x="1001.0" y="282.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Client).send — 20.00 ms (0.5%)</title>
+<rect x="1001.0" y="258.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.send — 20.00 ms (0.5%)</title>
+<rect x="1001.0" y="234.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Transport).RoundTrip — 20.00 ms (0.5%)</title>
+<rect x="1001.0" y="210.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Transport).roundTrip — 20.00 ms (0.5%)</title>
+<rect x="1001.0" y="186.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http/httptrace.ContextClientTrace — 10.00 ms (0.2%)</title>
+<rect x="1001.0" y="162.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>context.(*cancelCtx).Value — 10.00 ms (0.2%)</title>
+<rect x="1001.0" y="138.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>context.value — 10.00 ms (0.2%)</title>
+<rect x="1001.0" y="114.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>runtime.newstack — 10.00 ms (0.2%)</title>
+<rect x="1001.0" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.copystack — 10.00 ms (0.2%)</title>
+<rect x="1001.0" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).roundTrip — 10.00 ms (0.2%)</title>
+<rect x="1003.9" y="162.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>runtime.selectgo — 10.00 ms (0.2%)</title>
+<rect x="1003.9" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.sellock — 10.00 ms (0.2%)</title>
+<rect x="1003.9" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.lock — 10.00 ms (0.2%)</title>
+<rect x="1003.9" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.lockWithRank — 10.00 ms (0.2%)</title>
+<rect x="1003.9" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.(*bodyEOFSignal).Close — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="306.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).readLoop.func3 — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="282.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>runtime.chansend1 — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.chansend — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.send — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.goready — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.systemstack — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>_.goready.func1 — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="138.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>runtime.ready — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.casgstatus — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="90.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.waitReason.isMutexWait — 10.00 ms (0.2%)</title>
+<rect x="1006.8" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.(*conn).serve — 270.00 ms (6.7%)</title>
+<rect x="1009.7" y="378.0" width="77.4" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="393.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">http.(*co…</text>
+</g>
+<g><title>net/http.serverHandler.ServeHTTP — 240.00 ms (6.0%)</title>
+<rect x="1009.7" y="354.0" width="68.7" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="369.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">http.ser…</text>
+</g>
+<g><title>net/http.HandlerFunc.ServeHTTP — 240.00 ms (6.0%)</title>
+<rect x="1009.7" y="330.0" width="68.7" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="345.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">http.Han…</text>
+</g>
+<g><title>siphon/pkg/core_test.BenchmarkSegmentedWorkStealing8Streams.func1 — 240.00 ms (6.0%)</title>
+<rect x="1009.7" y="306.0" width="68.7" height="22" fill="#10b981" opacity="0.94"/>
+<text x="1014.7" y="321.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">core_tes…</text>
+</g>
+<g><title>net/http.(*response).Write — 240.00 ms (6.0%)</title>
+<rect x="1009.7" y="282.0" width="68.7" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="297.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">http.(*r…</text>
+</g>
+<g><title>net/http.(*response).write — 240.00 ms (6.0%)</title>
+<rect x="1009.7" y="258.0" width="68.7" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="273.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">http.(*r…</text>
+</g>
+<g><title>bufio.(*Writer).Write — 240.00 ms (6.0%)</title>
+<rect x="1009.7" y="234.0" width="68.7" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="249.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">bufio.(*…</text>
+</g>
+<g><title>net/http.(*chunkWriter).Write — 240.00 ms (6.0%)</title>
+<rect x="1009.7" y="210.0" width="68.7" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="225.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">http.(*c…</text>
+</g>
+<g><title>bufio.(*Writer).Write — 230.00 ms (5.7%)</title>
+<rect x="1009.7" y="186.0" width="65.8" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="201.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">bufio.(…</text>
+</g>
+<g><title>net/http.checkConnErrorWriter.Write — 210.00 ms (5.2%)</title>
+<rect x="1009.7" y="162.0" width="60.0" height="22" fill="#38bdf8" opacity="0.94"/>
+<text x="1014.7" y="177.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">http.c…</text>
+</g>
+<g><title>net.(*conn).Write — 210.00 ms (5.2%)</title>
+<rect x="1009.7" y="138.0" width="60.0" height="22" fill="#22d3ee" opacity="0.94"/>
+<text x="1014.7" y="153.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">net.(*…</text>
+</g>
+<g><title>net.(*netFD).Write — 210.00 ms (5.2%)</title>
+<rect x="1009.7" y="114.0" width="60.0" height="22" fill="#34d399" opacity="0.94"/>
+<text x="1014.7" y="129.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">net.(*…</text>
+</g>
+<g><title>internal/poll.(*FD).Write — 210.00 ms (5.2%)</title>
+<rect x="1009.7" y="90.0" width="60.0" height="22" fill="#22d3ee" opacity="0.94"/>
+<text x="1014.7" y="105.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">poll.(…</text>
+</g>
+<g><title>internal/poll.ignoringEINTRIO — 210.00 ms (5.2%)</title>
+<rect x="1009.7" y="66.0" width="60.0" height="22" fill="#facc15" opacity="0.94"/>
+<text x="1014.7" y="81.0" fill="#070b15" font-family="monospace" font-size="11" font-weight="bold">poll.i…</text>
+</g>
+<g><title>bufio.(*Writer).Flush — 20.00 ms (0.5%)</title>
+<rect x="1070.7" y="162.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.checkConnErrorWriter.Write — 20.00 ms (0.5%)</title>
+<rect x="1070.7" y="138.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.(*conn).Write — 20.00 ms (0.5%)</title>
+<rect x="1070.7" y="114.0" width="4.8" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).Write — 20.00 ms (0.5%)</title>
+<rect x="1070.7" y="90.0" width="4.8" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Write — 20.00 ms (0.5%)</title>
+<rect x="1070.7" y="66.0" width="4.8" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>net/http.(*chunkWriter).writeHeader — 10.00 ms (0.2%)</title>
+<rect x="1076.5" y="186.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>time.Time.AppendFormat — 10.00 ms (0.2%)</title>
+<rect x="1076.5" y="162.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>time.Time.appendFormat — 10.00 ms (0.2%)</title>
+<rect x="1076.5" y="138.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>time.nextStdChunk — 10.00 ms (0.2%)</title>
+<rect x="1076.5" y="114.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net/http.(*conn).readRequest — 20.00 ms (0.5%)</title>
+<rect x="1079.4" y="354.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.readRequestLimit — 20.00 ms (0.5%)</title>
+<rect x="1079.4" y="330.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/textproto.(*Reader).ReadLine — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="306.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net/textproto.(*Reader).readLineSlice — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="282.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>bufio.(*Reader).ReadLine — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="258.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>bufio.(*Reader).ReadSlice — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="234.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>bufio.(*Reader).fill — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="210.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*connReader).Read — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="186.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.(*conn).Read — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="162.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).Read — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="138.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Read — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="114.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>internal/poll.ignoringEINTRIO — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="90.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>syscall.Read — 10.00 ms (0.2%)</title>
+<rect x="1079.4" y="66.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/textproto.readMIMEHeader — 10.00 ms (0.2%)</title>
+<rect x="1082.3" y="306.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net/textproto.(*Reader).upcomingHeaderKeys — 10.00 ms (0.2%)</title>
+<rect x="1082.3" y="282.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>bytes.Cut — 10.00 ms (0.2%)</title>
+<rect x="1082.3" y="258.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>bytes.Index — 10.00 ms (0.2%)</title>
+<rect x="1082.3" y="234.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>bytes.IndexByte — 10.00 ms (0.2%)</title>
+<rect x="1082.3" y="210.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>internal/bytealg.IndexByte — 10.00 ms (0.2%)</title>
+<rect x="1082.3" y="186.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>runtime.gcBgMarkWorker — 100.00 ms (2.5%)</title>
+<rect x="1088.1" y="378.0" width="28.1" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.systemstack — 80.00 ms (2.0%)</title>
+<rect x="1088.1" y="354.0" width="22.2" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcBgMarkWorker.func2 — 80.00 ms (2.0%)</title>
+<rect x="1088.1" y="330.0" width="22.2" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcDrainMarkWorkerIdle — 40.00 ms (1.0%)</title>
+<rect x="1088.1" y="306.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcDrain — 40.00 ms (1.0%)</title>
+<rect x="1088.1" y="282.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.markroot — 40.00 ms (1.0%)</title>
+<rect x="1088.1" y="258.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.markroot.func1 — 40.00 ms (1.0%)</title>
+<rect x="1088.1" y="234.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.scanstack — 20.00 ms (0.5%)</title>
+<rect x="1088.1" y="210.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.scanframeworker — 20.00 ms (0.5%)</title>
+<rect x="1088.1" y="186.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.scanblock — 10.00 ms (0.2%)</title>
+<rect x="1088.1" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.tryDeferToSpanScan — 10.00 ms (0.2%)</title>
+<rect x="1088.1" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*stackScanState).addObject — 10.00 ms (0.2%)</title>
+<rect x="1091.0" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.getempty — 10.00 ms (0.2%)</title>
+<rect x="1091.0" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*lfstack).pop — 10.00 ms (0.2%)</title>
+<rect x="1091.0" y="114.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.suspendG — 20.00 ms (0.5%)</title>
+<rect x="1093.9" y="210.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.preemptM — 10.00 ms (0.2%)</title>
+<rect x="1093.9" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.signalM — 10.00 ms (0.2%)</title>
+<rect x="1093.9" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.tgkill — 10.00 ms (0.2%)</title>
+<rect x="1093.9" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcDrainMarkWorkerFractional — 40.00 ms (1.0%)</title>
+<rect x="1099.7" y="306.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcDrain — 40.00 ms (1.0%)</title>
+<rect x="1099.7" y="282.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.scanObject — 30.00 ms (0.7%)</title>
+<rect x="1099.7" y="258.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.typePointers.next — 10.00 ms (0.2%)</title>
+<rect x="1099.7" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.scanSpan — 10.00 ms (0.2%)</title>
+<rect x="1108.5" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.greyobject — 10.00 ms (0.2%)</title>
+<rect x="1108.5" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).markBitsForIndex — 10.00 ms (0.2%)</title>
+<rect x="1108.5" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gcMarkDone — 20.00 ms (0.5%)</title>
+<rect x="1111.4" y="354.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*gcControllerState).endCycle — 10.00 ms (0.2%)</title>
+<rect x="1111.4" y="330.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*gcControllerState).heapGoal — 10.00 ms (0.2%)</title>
+<rect x="1111.4" y="306.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*gcControllerState).heapGoalInternal — 10.00 ms (0.2%)</title>
+<rect x="1111.4" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*gcControllerState).memoryLimitHeapGoal — 10.00 ms (0.2%)</title>
+<rect x="1111.4" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.forEachP — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="330.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.systemstack — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="306.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.forEachP.func1 — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.forEachPInternal — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.preemptall — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.preemptone — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.preemptM — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.signalM — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="162.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.tgkill — 10.00 ms (0.2%)</title>
+<rect x="1114.3" y="138.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).readLoop — 60.00 ms (1.5%)</title>
+<rect x="1117.2" y="378.0" width="16.4" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).readLoop.func1 — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="354.0" width="7.7" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).close — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="330.0" width="7.7" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).closeLocked — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="306.0" width="7.7" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.(*conn).Close — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="282.0" width="7.7" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).Close — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="258.0" width="7.7" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Close — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="234.0" width="7.7" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).decref — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="210.0" width="7.7" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).destroy — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="186.0" width="7.7" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*SysFile).destroy — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="162.0" width="7.7" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>syscall.Close — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="138.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.Syscall — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="114.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.RawSyscall6 — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="90.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/syscall/linux.Syscall6 — 30.00 ms (0.7%)</title>
+<rect x="1117.2" y="66.0" width="7.7" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>bufio.(*Reader).Peek — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="354.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>bufio.(*Reader).fill — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="330.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).Read — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="306.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.(*conn).Read — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="282.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).Read — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="258.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Read — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="234.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>internal/poll.ignoringEINTRIO — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="210.0" width="4.8" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>syscall.Read — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="186.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.read — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="162.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.Syscall — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="138.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>syscall.RawSyscall6 — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="114.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/syscall/linux.Syscall6 — 20.00 ms (0.5%)</title>
+<rect x="1125.9" y="90.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).readResponse — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="354.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.ReadResponse — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="330.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/textproto.(*Reader).ReadMIMEHeader — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="306.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>net/textproto.readMIMEHeader — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="282.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net/textproto.canonicalMIMEHeaderKey — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="258.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>runtime.mapaccess1_faststr — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.mapaccess2_faststr — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>memeqbody — 10.00 ms (0.2%)</title>
+<rect x="1131.7" y="186.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>runtime.mcall — 40.00 ms (1.0%)</title>
+<rect x="1134.6" y="378.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.park_m — 20.00 ms (0.5%)</title>
+<rect x="1134.6" y="354.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.schedule — 20.00 ms (0.5%)</title>
+<rect x="1134.6" y="330.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.findRunnable — 20.00 ms (0.5%)</title>
+<rect x="1134.6" y="306.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.stealWork — 10.00 ms (0.2%)</title>
+<rect x="1134.6" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.runqsteal — 10.00 ms (0.2%)</title>
+<rect x="1134.6" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.runqgrab — 10.00 ms (0.2%)</title>
+<rect x="1134.6" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.stopm — 10.00 ms (0.2%)</title>
+<rect x="1137.5" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.acquirep — 10.00 ms (0.2%)</title>
+<rect x="1137.5" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.acquirepNoTrace — 10.00 ms (0.2%)</title>
+<rect x="1137.5" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mcache).prepareForSweep — 10.00 ms (0.2%)</title>
+<rect x="1137.5" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gosched_m — 10.00 ms (0.2%)</title>
+<rect x="1140.4" y="354.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.goschedImpl — 10.00 ms (0.2%)</title>
+<rect x="1140.4" y="330.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.schedule — 10.00 ms (0.2%)</title>
+<rect x="1140.4" y="306.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.execute — 10.00 ms (0.2%)</title>
+<rect x="1140.4" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.casgstatus — 10.00 ms (0.2%)</title>
+<rect x="1140.4" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.goexit0 — 10.00 ms (0.2%)</title>
+<rect x="1143.3" y="354.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.schedule — 10.00 ms (0.2%)</title>
+<rect x="1143.3" y="330.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.findRunnable — 10.00 ms (0.2%)</title>
+<rect x="1143.3" y="306.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.netpoll — 10.00 ms (0.2%)</title>
+<rect x="1143.3" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/syscall/linux.EpollWait — 10.00 ms (0.2%)</title>
+<rect x="1143.3" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/syscall/linux.Syscall6 — 10.00 ms (0.2%)</title>
+<rect x="1143.3" y="234.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.bgsweep — 40.00 ms (1.0%)</title>
+<rect x="1146.2" y="378.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.sweepone — 40.00 ms (1.0%)</title>
+<rect x="1146.2" y="354.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*sweepLocked).sweep — 20.00 ms (0.5%)</title>
+<rect x="1146.2" y="330.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mspan).moveInlineMarks — 10.00 ms (0.2%)</title>
+<rect x="1146.2" y="306.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*mheap).nextSpanForSweep — 10.00 ms (0.2%)</title>
+<rect x="1152.0" y="330.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*spanSet).pop — 10.00 ms (0.2%)</title>
+<rect x="1152.0" y="306.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.(*atomicMSpanPointer).Load — 10.00 ms (0.2%)</title>
+<rect x="1152.0" y="282.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>internal/runtime/atomic.(*UnsafePointer).Load — 10.00 ms (0.2%)</title>
+<rect x="1152.0" y="258.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.morestack — 40.00 ms (1.0%)</title>
+<rect x="1157.9" y="378.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.newstack — 40.00 ms (1.0%)</title>
+<rect x="1157.9" y="354.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.gopreempt_m — 40.00 ms (1.0%)</title>
+<rect x="1157.9" y="330.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.goschedImpl — 40.00 ms (1.0%)</title>
+<rect x="1157.9" y="306.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.lock — 40.00 ms (1.0%)</title>
+<rect x="1157.9" y="282.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.lockWithRank — 40.00 ms (1.0%)</title>
+<rect x="1157.9" y="258.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.lock2 — 40.00 ms (1.0%)</title>
+<rect x="1157.9" y="234.0" width="10.6" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.semasleep — 20.00 ms (0.5%)</title>
+<rect x="1157.9" y="210.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.futexsleep — 20.00 ms (0.5%)</title>
+<rect x="1157.9" y="186.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.futex — 20.00 ms (0.5%)</title>
+<rect x="1157.9" y="162.0" width="4.8" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.cputicks — 10.00 ms (0.2%)</title>
+<rect x="1163.7" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.procyield — 10.00 ms (0.2%)</title>
+<rect x="1166.6" y="210.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>runtime.procyieldAsm — 10.00 ms (0.2%)</title>
+<rect x="1166.6" y="186.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Transport).startDialConnForLocked.func1 — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="378.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Transport).dialConnFor — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="354.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Transport).dialConn — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="330.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*Transport).dial — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="306.0" width="4.8" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.(*Dialer).DialContext — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="282.0" width="4.8" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>net.(*sysDialer).dialParallel — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="258.0" width="4.8" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net.(*sysDialer).dialSerial — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="234.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net.(*sysDialer).dialSingle — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="210.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net.(*sysDialer).dialTCP — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="186.0" width="4.8" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net.(*sysDialer).doDialTCP — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="162.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net.(*sysDialer).doDialTCPProto — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="138.0" width="4.8" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net.internetSocket — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="114.0" width="4.8" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>net.socket — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="90.0" width="4.8" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).dial — 20.00 ms (0.5%)</title>
+<rect x="1169.5" y="66.0" width="4.8" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>runtime.systemstack — 10.00 ms (0.2%)</title>
+<rect x="1175.3" y="378.0" width="1.9" height="22" fill="#fb7185" opacity="0.94"/>
+</g>
+<g><title>gosave_systemstack_switch — 10.00 ms (0.2%)</title>
+<rect x="1175.3" y="354.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>gogo — 10.00 ms (0.2%)</title>
+<rect x="1178.2" y="378.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>net/http.maybeDrainBody.func1 — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="378.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>io.CopyN — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="354.0" width="1.9" height="22" fill="#34d399" opacity="0.94"/>
+</g>
+<g><title>io.Copy — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="330.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>io.copyBuffer — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="306.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>io.discard.ReadFrom — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="282.0" width="1.9" height="22" fill="#22d3ee" opacity="0.94"/>
+</g>
+<g><title>io.(*LimitedReader).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="258.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net/http.(*body).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="234.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*body).readLocked — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="210.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>io.(*LimitedReader).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="186.0" width="1.9" height="22" fill="#fb923c" opacity="0.94"/>
+</g>
+<g><title>bufio.(*Reader).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="162.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net/http.(*persistConn).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="138.0" width="1.9" height="22" fill="#38bdf8" opacity="0.94"/>
+</g>
+<g><title>net.(*conn).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="114.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>net.(*netFD).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="90.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+<g><title>internal/poll.(*FD).Read — 10.00 ms (0.2%)</title>
+<rect x="1181.1" y="66.0" width="1.9" height="22" fill="#facc15" opacity="0.94"/>
+</g>
+</svg>

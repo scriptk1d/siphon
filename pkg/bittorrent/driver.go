@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,7 +18,9 @@ import (
 	"github.com/scriptk1d/siphon/pkg/core"
 )
 
-// Driver implements BitTorrent v1/v2 metainfo inspection, magnet parsing, and BEP-19 WebSeed piece-verified swarming.
+const maxMetainfoBytes = 32 * 1024 * 1024 // 32 MiB ceiling on .torrent files
+
+// Driver implements BitTorrent v1/v2 metainfo inspection, magnet parsing, and streaming BEP-19 WebSeed piece-verified swarming.
 type Driver struct {
 	client *http.Client
 	vault  *authvault.Vault
@@ -28,7 +29,7 @@ type Driver struct {
 // NewDriver constructs a BitTorrent and Magnet swarm driver.
 func NewDriver(vault *authvault.Vault) *Driver {
 	return &Driver{
-		client: &http.Client{Timeout: 45 * time.Second},
+		client: &http.Client{Timeout: 60 * time.Second},
 		vault:  vault,
 	}
 }
@@ -61,11 +62,21 @@ func (d *Driver) Inspect(ctx context.Context, uri string) (MetainfoSummary, erro
 			return MetainfoSummary{}, err
 		}
 		defer resp.Body.Close()
-		raw, err := io.ReadAll(resp.Body)
+		if resp.StatusCode >= 400 {
+			return MetainfoSummary{}, fmt.Errorf("bittorrent: metainfo HTTP %d", resp.StatusCode)
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMetainfoBytes))
 		if err != nil {
 			return MetainfoSummary{}, err
 		}
 		return InspectTorrentBytes(raw)
+	}
+	st, err := os.Stat(u)
+	if err != nil {
+		return MetainfoSummary{}, err
+	}
+	if st.Size() > maxMetainfoBytes {
+		return MetainfoSummary{}, errors.New("bittorrent: .torrent file exceeds 32 MiB limit")
 	}
 	raw, err := os.ReadFile(u)
 	if err != nil {
@@ -74,19 +85,22 @@ func (d *Driver) Inspect(ctx context.Context, uri string) (MetainfoSummary, erro
 	return InspectTorrentBytes(raw)
 }
 
-// Execute downloads and SHA-1 piece-verifies torrent payloads via available BEP-19 WebSeeds or peer endpoints.
+// Execute streams and SHA-1 piece-verifies torrent payloads to disk without buffering the entire payload in RAM.
 func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.ProgressReporter) error {
 	meta, err := d.Inspect(ctx, spec.URI)
 	if err != nil {
 		return err
 	}
-	destPath := filepath.Join(spec.SaveDir, meta.Name)
+	destPath, err := core.SafeJoinUnder(spec.SaveDir, meta.Name)
+	if err != nil {
+		return err
+	}
 	if rep != nil {
 		rep.SetResolvedTarget(meta.Name, destPath, meta.TotalBytes, true)
 	}
 	if len(meta.WebSeeds) == 0 {
 		if rep != nil {
-			rep.SetState(core.StateProbing, fmt.Sprintf("DHT/Tracker discovery for infohash %s (%d trackers)", meta.InfoHashV1, len(meta.Trackers)))
+			rep.SetState(core.StateProbing, fmt.Sprintf("Searching peers for %s (%d trackers)", meta.InfoHashV1, len(meta.Trackers)))
 		}
 		return errors.New("bittorrent: no active peers or BEP-19 WebSeeds reachable in isolated environment")
 	}
@@ -115,33 +129,86 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		return fmt.Errorf("bittorrent: WebSeed HTTP %d", resp.StatusCode)
 	}
 
-	payload, err := io.ReadAll(resp.Body)
+	tmpPath := destPath + ".siphon.part"
+	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
+	cleanupTmp := true
+	defer func() {
+		_ = out.Close()
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
-	// Verify BEP-3 SHA-1 piece hashes when metainfo provides them.
+	var limiter *core.RateLimiter
+	if rep != nil {
+		limiter = rep.Limiter()
+	}
+
 	if meta.PieceLength > 0 && len(meta.PieceSHA1) > 0 {
+		pieceBuf := make([]byte, min(meta.PieceLength, 8*1024*1024))
 		buckets := make([]core.BucketState, 64)
 		start := time.Now()
+		var written int64
+
 		for pIdx, expected := range meta.PieceSHA1 {
-			pStart := int64(pIdx) * meta.PieceLength
-			pEnd := min(pStart+meta.PieceLength, int64(len(payload)))
-			if pStart >= int64(len(payload)) {
+			want := meta.PieceLength
+			if meta.TotalBytes > 0 && written+want > meta.TotalBytes {
+				want = meta.TotalBytes - written
+			}
+			if want <= 0 {
+				break
+			}
+			if int64(len(pieceBuf)) < want {
+				pieceBuf = make([]byte, want)
+			}
+			n, rErr := io.ReadFull(resp.Body, pieceBuf[:want])
+			if rErr != nil && !errors.Is(rErr, io.ErrUnexpectedEOF) {
+				return fmt.Errorf("bittorrent: read piece %d: %w", pIdx, rErr)
+			}
+			if int64(n) != want && pIdx < len(meta.PieceSHA1)-1 {
 				return fmt.Errorf("bittorrent: truncated payload at piece %d", pIdx)
 			}
-			got := sha1.Sum(payload[pStart:pEnd])
+			if limiter != nil && n > 0 {
+				if lErr := limiter.WaitN(ctx, n); lErr != nil {
+					return lErr
+				}
+			}
+			got := sha1.Sum(pieceBuf[:n])
 			if got != expected {
 				return fmt.Errorf("bittorrent: piece %d SHA-1 hash mismatch", pIdx)
 			}
+			if _, wErr := out.Write(pieceBuf[:n]); wErr != nil {
+				return wErr
+			}
+			written += int64(n)
 			bIdx := pIdx * 64 / len(meta.PieceSHA1)
 			buckets[bIdx] = core.BucketCompleted
 			if rep != nil {
 				el := max(0.001, time.Since(start).Seconds())
-				rep.UpdateProgress(pEnd, int64(float64(pEnd)/el), 1, 0, buckets, fmt.Sprintf("Verified %d/%d pieces", pIdx+1, len(meta.PieceSHA1)))
+				rep.UpdateProgress(written, int64(float64(written)/el), 1, 0, buckets, fmt.Sprintf("Verified %d/%d pieces", pIdx+1, len(meta.PieceSHA1)))
 			}
+		}
+	} else {
+		if _, err := io.Copy(out, resp.Body); err != nil {
+			return err
 		}
 	}
 
-	return os.WriteFile(destPath, payload, 0o644)
+	if err := out.Sync(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(destPath)
+		if err2 := os.Rename(tmpPath, destPath); err2 != nil {
+			return err2
+		}
+	}
+	cleanupTmp = false
+	return nil
 }

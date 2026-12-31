@@ -27,6 +27,8 @@ import (
 	"github.com/scriptk1d/siphon/pkg/core"
 )
 
+const maxSegmentBytes = 64 * 1024 * 1024 // 64 MiB safety cap per HLS media segment
+
 // SegmentItem represents a single media chunk inside an HLS playlist.
 type SegmentItem struct {
 	Seq     uint64
@@ -175,6 +177,11 @@ func decryptAES128CBC(ciphertext, key, iv []byte, seq uint64) ([]byte, error) {
 	if pad <= 0 || pad > aes.BlockSize || pad > len(plain) {
 		return plain, nil
 	}
+	for i := len(plain) - pad; i < len(plain); i++ {
+		if int(plain[i]) != pad {
+			return plain, nil
+		}
+	}
 	return plain[:len(plain)-pad], nil
 }
 
@@ -201,28 +208,51 @@ func (d *Driver) Supports(uri string) bool {
 	return strings.Contains(u, ".m3u8")
 }
 
-func (d *Driver) fetchBytes(ctx context.Context, target string, spec core.TaskSpec) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return nil, err
+func (d *Driver) fetchBytesWithRetry(ctx context.Context, target string, spec core.TaskSpec) ([]byte, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(40*(1<<attempt)) * time.Millisecond):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return nil, err
+		}
+		if d.vault != nil {
+			d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
+		}
+		resp, err := d.client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			_ = resp.Body.Close()
+			lastErr = fmt.Errorf("stream: transient HTTP %d fetching %s", resp.StatusCode, target)
+			continue
+		}
+		if resp.StatusCode >= 400 {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("stream: HTTP %d fetching %s", resp.StatusCode, target)
+		}
+		data, rErr := io.ReadAll(io.LimitReader(resp.Body, maxSegmentBytes))
+		_ = resp.Body.Close()
+		if rErr != nil {
+			lastErr = rErr
+			continue
+		}
+		return data, nil
 	}
-	if d.vault != nil {
-		d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
-	}
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("stream: HTTP %d fetching %s", resp.StatusCode, target)
-	}
-	return io.ReadAll(resp.Body)
+	return nil, lastErr
 }
 
-// Execute fetches the playlist, downloads segments concurrently, decrypts AES-128 chunks, and muxes to disk.
+// Execute fetches the playlist, downloads segments concurrently, decrypts AES-128 chunks, and muxes atomically to disk.
 func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.ProgressReporter) error {
-	raw, err := d.fetchBytes(ctx, spec.URI, spec)
+	raw, err := d.fetchBytesWithRetry(ctx, spec.URI, spec)
 	if err != nil {
 		return err
 	}
@@ -231,7 +261,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		return err
 	}
 	if variantURL != "" && len(segments) == 0 {
-		raw, err = d.fetchBytes(ctx, variantURL, spec)
+		raw, err = d.fetchBytesWithRetry(ctx, variantURL, spec)
 		if err != nil {
 			return err
 		}
@@ -250,7 +280,11 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	} else if strings.HasSuffix(strings.ToLower(outName), ".m3u8") {
 		outName = strings.TrimSuffix(outName, filepath.Ext(outName)) + ".ts"
 	}
-	destPath := filepath.Join(spec.SaveDir, outName)
+	outName = core.SanitizeFileName(outName, "stream.ts")
+	destPath, err := core.SafeJoinUnder(spec.SaveDir, outName)
+	if err != nil {
+		return err
+	}
 	if rep != nil {
 		rep.SetResolvedTarget(outName, destPath, int64(len(segments)), false)
 	}
@@ -259,10 +293,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	keyCache := make(map[string][]byte)
 	var keyMu sync.Mutex
 
-	workers := spec.MaxConnections
-	if workers <= 0 {
-		workers = 6
-	}
+	workers := min(max(spec.MaxConnections, 1), 16)
 	sem := make(chan struct{}, workers)
 	var (
 		wg       sync.WaitGroup
@@ -288,7 +319,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 			}
 			defer func() { <-sem }()
 
-			data, fErr := d.fetchBytes(ctx, sItem.URI, spec)
+			data, fErr := d.fetchBytesWithRetry(ctx, sItem.URI, spec)
 			if fErr != nil {
 				errOnce.Do(func() { firstErr = fErr })
 				return
@@ -298,7 +329,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 				kBytes, ok := keyCache[sItem.KeyURI]
 				keyMu.Unlock()
 				if !ok {
-					kBytes, fErr = d.fetchBytes(ctx, sItem.KeyURI, spec)
+					kBytes, fErr = d.fetchBytesWithRetry(ctx, sItem.KeyURI, spec)
 					if fErr != nil {
 						errOnce.Do(func() { firstErr = fErr })
 						return
@@ -328,7 +359,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 				if el > 0 {
 					spd = int64(float64(totalB) / el)
 				}
-				rep.UpdateProgress(int64(doneSegs), spd, workers, 0, buckets, fmt.Sprintf("HLS %d/%d segments", doneSegs, len(segments)))
+				rep.UpdateProgress(int64(doneSegs), spd, workers, 0, buckets, fmt.Sprintf("Media stream %d/%d segments", doneSegs, len(segments)))
 			}
 			progMu.Unlock()
 		}()
@@ -344,23 +375,37 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	if err := os.MkdirAll(spec.SaveDir, 0o755); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	tmpOut := destPath + ".siphon.part"
+	out, err := os.OpenFile(tmpOut, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
 
 	if segments[0].InitMap != "" {
-		if initBytes, iErr := d.fetchBytes(ctx, segments[0].InitMap, spec); iErr == nil {
+		if initBytes, iErr := d.fetchBytesWithRetry(ctx, segments[0].InitMap, spec); iErr == nil {
 			if _, err := out.Write(initBytes); err != nil {
+				_ = out.Close()
+				_ = os.Remove(tmpOut)
 				return err
 			}
 		}
 	}
 	for _, ch := range chunks {
 		if _, err := out.Write(ch); err != nil {
+			_ = out.Close()
+			_ = os.Remove(tmpOut)
 			return err
 		}
 	}
-	return out.Sync()
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmpOut)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmpOut)
+		return err
+	}
+	_ = os.Remove(destPath)
+	return os.Rename(tmpOut, destPath)
 }

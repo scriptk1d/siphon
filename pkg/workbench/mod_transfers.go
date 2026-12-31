@@ -5,15 +5,19 @@ package workbench
 
 import (
 	"fmt"
+	"math"
+	"net/url"
 	"strings"
 
 	"github.com/scriptk1d/nothing/badge"
 	"github.com/scriptk1d/nothing/button"
 	"github.com/scriptk1d/nothing/card"
+	"github.com/scriptk1d/nothing/chart"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/input"
 	s "github.com/scriptk1d/nothing/style"
+	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/transfer"
 	"github.com/scriptk1d/nothing/ui"
 	wb "github.com/scriptk1d/nothing/workbench"
@@ -28,11 +32,11 @@ func (m *transfersModule) ID() string { return "transfers" }
 func (m *transfersModule) Register(k *wb.Kernel) error {
 	filterSig := ui.NewSignal("all")
 
-	// Left Sidebar Panel: Unified Queue Categories & Quick Telemetry
+	// Contextual Left Sub-Navigation Sidebar: Queue Groups + Live Speed Waveform Card
 	k.RegisterPanel(wb.PanelSpec{
 		ID:            "panel.categories",
 		ModuleID:      m.ID(),
-		FallbackTitle: "Categories",
+		FallbackTitle: "Task Queue",
 		Slot:          wb.SlotLeft,
 		DefaultOpen:   true,
 		Order:         10,
@@ -44,70 +48,142 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 			cats := []struct {
 				Key   string
 				Label string
+				Icon  *ui.SVG
 			}{
-				{"all", "All Downloads"},
-				{"active", "Active"},
-				{"completed", "Completed"},
-				{"torrents", "Torrents & Magnets"},
-				{"mirrors", "Offline Websites"},
+				{"all", "All Tasks", icons.Download},
+				{"active", "Downloading", icons.Bolt},
+				{"paused", "Waiting & Paused", IconPause},
+				{"completed", "Completed", icons.Check},
+				{"torrents", "Torrents & Magnets", IconMagnet},
+				{"mirrors", "Offline Websites", icons.Globe},
 			}
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				for _, c := range cats {
-					cat := c
-					ui.Dynamic(func() {
-						on := filterSig.Get() == cat.Key
-						bg := s.Transparent
-						fg := s.Palette.TextMuted
-						if on {
-							bg = s.Palette.Accent.Alpha(0.16)
-							fg = s.Palette.Accent
-						}
-						ui.Button(cat.Label).Style(
-							s.Width(s.Fill),
-							s.Height(28),
-							s.Padding(0, 10),
-							s.Radius(0),
-							s.Justify(s.Start),
-							s.FontSize(11.5),
-							s.FontWeight(s.Medium),
-							s.Background(bg),
-							s.TextColor(fg),
-							s.Cursor(s.CursorPointer),
-						).OnClick(func() {
-							filterSig.Set(cat.Key)
-							openTransfersTab(k)
-						})
-					})
-				}
 
-				ui.Box().Style(
-					s.Width(s.Fill),
-					s.Margin(10, 0, 0, 0),
-					s.Padding(10),
-					s.Background(s.Palette.Background),
-					s.BorderWidth(1),
-					s.BorderColor(s.Palette.Border),
-				).Children(func() {
-					ui.Dynamic(func() {
-						list := sv.TasksSig.Get()
-						act, spd, comp := sv.Mgr.AggregateTelemetry()
-						ui.Column().Style(s.Gap(4)).Children(func() {
-							ui.Text("QUEUE SUMMARY").Style(s.Font("monospace"), s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-							ui.Text(fmt.Sprintf("Total Jobs: %d", len(list))).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
-							ui.Text(fmt.Sprintf("Active: %d · Done: %d", act, comp)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-							ui.Text("Speed: "+transfer.FormatRate(spd)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Hex("#34d399")))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+					for _, c := range cats {
+						cat := c
+						ui.Dynamic(func() {
+							tasks := sv.TasksSig.Get()
+							rt := theme.ActiveRadiusTokens()
+							cnt := countMatchingCategory(tasks, cat.Key)
+							on := filterSig.Get() == cat.Key
+
+							bg := s.Transparent
+							fg := s.Palette.TextMuted
+							fw := s.Medium
+							if on {
+								bg = s.Palette.Accent.Alpha(0.14)
+								fg = s.Palette.Accent
+								fw = s.Semibold
+							}
+
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Height(32),
+								s.Padding(0, 10),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.Radius(rt.MD),
+								s.Background(bg),
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.Background(s.Palette.Accent.Alpha(0.08))),
+							).OnClick(func() {
+								filterSig.Set(cat.Key)
+								openTransfersTab(k)
+							}).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+									ui.Box().Style(s.Width(14), s.Height(14), s.TextColor(fg)).Children(func() {
+										ui.Icon(cat.Icon)
+									})
+									ui.Text(cat.Label).Style(s.FontSize(11.5), s.FontWeight(fw), s.TextColor(fg))
+								})
+								if cnt > 0 {
+									ui.Box().Style(
+										s.Padding(1, 7),
+										s.Radius(99),
+										s.Background(s.Palette.Surface),
+										s.BorderWidth(1),
+										s.BorderColor(s.Palette.Border),
+									).Children(func() {
+										ui.Text(fmt.Sprintf("%d", cnt)).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(fg))
+									})
+								}
+							})
 						})
+					}
+				})
+
+				// Live Speed Monitor Card with Smooth OKLab Area Sparkline
+				ui.Dynamic(func() {
+					_ = sv.TasksSig.Get()
+					wave := sv.SpeedWaveSig.Get()
+					rt := theme.ActiveRadiusTokens()
+					act, spd, comp := sv.Mgr.AggregateTelemetry()
+					spdColor := s.LightDark(s.Hex("#0284c7"), s.Hex("#38bdf8"))
+
+					// Build clean display curve so idle or freshly booted views still show a sleek baseline curve
+					plotVals := make([]float64, len(wave))
+					maxV := 0.0
+					for i, v := range wave {
+						plotVals[i] = v
+						if v > maxV {
+							maxV = v
+						}
+					}
+					if maxV <= 0.001 && spd > 0 {
+						curMB := float64(spd) / (1024.0 * 1024.0)
+						for i := range plotVals {
+							t := float64(i) / float64(max(1, len(plotVals)-1))
+							plotVals[i] = curMB * (0.35 + 0.65*t)
+						}
+					}
+
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Padding(10, 12),
+						s.Gap(6),
+						s.Radius(rt.MD),
+						s.Background(s.Palette.Background),
+						s.BorderWidth(1),
+						s.BorderColor(s.Palette.Border),
+					).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Text("LIVE SPEED").Style(s.Font("monospace"), s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+							lim := sv.Mgr.Limiter().LimitBPS()
+							limTxt := "No Limit"
+							if lim > 0 {
+								limTxt = transfer.FormatRate(lim)
+							}
+							ui.Text(limTxt).Style(s.Font("monospace"), s.FontSize(9.5), s.TextColor(s.Palette.Accent))
+						})
+
+						ui.Text(transfer.FormatRate(spd)).Style(
+							s.Font("monospace"),
+							s.FontSize(16),
+							s.FontWeight(s.Bold),
+							s.TextColor(s.LightDark(s.Hex("#059669"), s.Hex("#34d399"))),
+						)
+
+						chart.Sparkline(plotVals, spdColor, chart.SparklineOptions{
+							Height:      38,
+							Smooth:      true,
+							FillArea:    true,
+							StrokeWidth: 1.8,
+						})
+
+						ui.Text(fmt.Sprintf("%d active · %d finished", act, comp)).
+							Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 					})
 				})
 			})
 		},
 	})
 
-	// Bottom Dock Panel: Live 64-Cell Segment Map & Connection Inspector
+	// Bottom Dock Panel: Live 64-Cell Animated Segment Heatmap & Inspector
 	k.RegisterPanel(wb.PanelSpec{
 		ID:            "panel.segments",
 		ModuleID:      m.ID(),
-		FallbackTitle: "Live Segment Map",
+		FallbackTitle: "Segment & Connection Inspector",
 		Slot:          wb.SlotBottom,
 		DefaultOpen:   true,
 		Order:         10,
@@ -125,7 +201,6 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 		OnLaunch:      openTransfersTab,
 	})
 
-	// Store category filter signal for the Transfers tab view.
 	wb.Provide[*ui.Signal[string]](k, filterSig)
 	return nil
 }
@@ -156,64 +231,48 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Gap(10),
+		s.Gap(12),
 	).Children(func() {
-		// Action & Search Toolbar
+		// Top Filter & Batch Control Bar
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Gap(10),
 		).Children(func() {
-			ui.Box().Style(s.Width(280)).Children(func() {
+			ui.Box().Style(s.Width(310)).Children(func() {
 				input.Search(searchSig, input.SearchOptions{
-					Placeholder: func() string { return "Filter downloads by file name or domain..." },
-					Height:      28,
+					Placeholder: func() string { return "Search tasks by file name or domain..." },
+					Height:      32,
 				})
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				button.PrimarySM("+ Add Link", func() { sv.NewDialogOpen.Set(true) })
-				button.SecondarySM("Pause All", func() {
-					for _, t := range sv.Mgr.List() {
-						sv.Mgr.Pause(t.Spec.ID)
-					}
-					sv.RefreshTasks()
-				})
 				button.SecondarySM("Resume All", func() {
 					for _, t := range sv.Mgr.List() {
 						sv.Mgr.Resume(t.Spec.ID)
 					}
 					sv.RefreshTasks()
 				})
+				button.SecondarySM("Pause All", func() {
+					for _, t := range sv.Mgr.List() {
+						sv.Mgr.Pause(t.Spec.ID)
+					}
+					sv.RefreshTasks()
+				})
+				button.SecondarySM("Clear Finished", func() {
+					sv.Mgr.ClearCompleted()
+					sv.RefreshTasks()
+				})
 			})
 		})
 
-		// Table Header Row (Strict Column Alignment)
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Height(28),
-			s.Padding(0, 10),
-			s.Align(s.Center),
-			s.Gap(10),
-			s.Background(s.Palette.Surface),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-		).Children(func() {
-			ui.Text("FILE / SOURCE").Style(s.Width(0), s.Grow(4), s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-			ui.Text("TYPE").Style(s.Width(84), s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-			ui.Text("PROGRESS").Style(s.Width(0), s.Grow(3), s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-			ui.Text("RATE / SIZE").Style(s.Width(154), s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-			ui.Text("STATUS").Style(s.Width(86), s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-			ui.Text("ACTIONS").Style(s.Width(132), s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-		})
-
-		// Scrollable Transfer Rows
+		// Spacious Tactile Task Card List
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Height(0),
 			s.Grow(1),
 			s.MinHeight(0),
-			s.Gap(4),
+			s.Gap(10),
 			s.Overflow(s.Scroll),
 		).Children(func() {
 			ui.Dynamic(func() {
@@ -232,15 +291,15 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 						continue
 					}
 					shown++
-					renderTransferRow(sv, t, selID == t.Spec.ID)
+					renderModernTransferCard(sv, t, selID == t.Spec.ID)
 				}
 				if shown == 0 {
 					card.Card(func() {
 						feedback.EmptyState(
 							icons.Download,
-							"No downloads in this view",
-							"Click + New Download, drop a link into Quick Drop Zone, or capture directly from your browser.",
-							func() { button.PrimarySM("+ New Download", func() { sv.NewDialogOpen.Set(true) }) },
+							"Your transfer queue is clear",
+							"Click + Add Task, drop links into Quick Drop Zone, or capture downloads automatically from your browser.",
+							func() { button.Primary("+ Add Download Task", func() { sv.NewDialogOpen.Set(true) }) },
 						)
 					})
 				}
@@ -249,10 +308,22 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 	})
 }
 
+func countMatchingCategory(tasks []core.TaskStatusSnapshot, flt string) int {
+	n := 0
+	for _, t := range tasks {
+		if matchesCategoryFilter(t, flt) {
+			n++
+		}
+	}
+	return n
+}
+
 func matchesCategoryFilter(t core.TaskStatusSnapshot, flt string) bool {
 	switch flt {
 	case "active":
 		return t.State == core.StateActive || t.State == core.StateProbing || t.State == core.StateVerifying
+	case "paused":
+		return t.State == core.StatePaused || t.State == core.StateQueued || t.State == core.StateFailed
 	case "completed":
 		return t.State == core.StateCompleted
 	case "torrents":
@@ -264,132 +335,248 @@ func matchesCategoryFilter(t core.TaskStatusSnapshot, flt string) bool {
 	}
 }
 
-func protocolLabel(kind core.ProtocolKind) string {
-	switch kind {
-	case core.ProtocolBitTorrent:
-		return "TORRENT"
-	case core.ProtocolSiteMirror:
-		return "MIRROR"
-	case core.ProtocolStreamMux:
-		return "STREAM"
-	default:
-		return "DIRECT"
-	}
-}
-
 func statusBadgeFor(st core.TaskState) (string, badge.Tone) {
 	switch st {
-	case core.StateActive, core.StateProbing, core.StateVerifying:
-		return strings.ToUpper(string(st)), badge.ToneAccent
+	case core.StateActive:
+		return "DOWNLOADING", badge.ToneAccent
+	case core.StateProbing:
+		return "CONNECTING", badge.ToneAccent
+	case core.StateVerifying:
+		return "VERIFYING", badge.ToneAccent
 	case core.StateCompleted:
-		return "DONE", badge.ToneSuccess
+		return "COMPLETED", badge.ToneSuccess
 	case core.StatePaused:
 		return "PAUSED", badge.ToneWarning
 	case core.StateFailed:
 		return "FAILED", badge.ToneDanger
 	case core.StateCanceled:
-		return "CANCELED", badge.ToneNeutral
+		return "STOPPED", badge.ToneNeutral
 	default:
-		return "QUEUED", badge.ToneNeutral
+		return "WAITING", badge.ToneNeutral
 	}
 }
 
-func renderTransferRow(sv *Services, t core.TaskStatusSnapshot, selected bool) {
-	bc := s.Palette.Border
-	bg := s.Palette.Surface
+func hostLabelForURI(raw string) string {
+	if strings.HasPrefix(strings.ToLower(raw), "magnet:") {
+		return "BitTorrent Swarm"
+	}
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Hostname()
+	}
+	return "Direct Source"
+}
+
+func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected bool) {
+	rad := theme.ActiveRadiusTokens()
+	fileIcon, kindTag, kindAccent := fileVisualForTask(t)
+
+	borderCol := s.Palette.Border
+	cardBg := s.Palette.Surface
+	borderW := float32(1)
 	if selected {
-		bc = s.Palette.Accent
-		bg = s.Palette.Accent.Alpha(0.08)
+		borderCol = s.Palette.Accent
+		cardBg = s.LightDark(s.Hex("#ffffff"), s.Palette.Surface)
+		borderW = 1.5
 	}
 
 	var pct float32
 	if t.State == core.StateCompleted {
 		pct = 100
 	} else if t.BytesTotal > 0 {
-		pct = float32(float64(t.BytesDone) / float64(t.BytesTotal) * 100.0)
+		pct = float32(min(100.0, float64(t.BytesDone)/float64(t.BytesTotal)*100.0))
+	}
+	isActive := t.State == core.StateActive || t.State == core.StateProbing || t.State == core.StateVerifying
+	effectsOn := sv.AppRef == nil || sv.AppRef.EffectsOnSig.Peek()
+
+	var etaText string
+	if isActive && t.SpeedBPS > 0 && t.BytesTotal > t.BytesDone {
+		sec := (t.BytesTotal - t.BytesDone) / t.SpeedBPS
+		etaText = transfer.FormatETA(sec) + " left"
+	} else if t.State == core.StateCompleted {
+		etaText = fallbackStr(t.Detail, "Saved to disk")
+	} else if t.ErrorMsg != "" {
+		etaText = t.ErrorMsg
+	} else {
+		etaText = fallbackStr(t.Detail, "Ready")
 	}
 
-	ui.Row().Style(
+	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Padding(8, 10),
-		s.Align(s.Center),
+		s.Padding(12, 14),
 		s.Gap(10),
-		s.Background(bg),
-		s.BorderWidth(1),
-		s.BorderColor(bc),
+		s.Radius(rad.LG),
+		s.Background(cardBg),
+		s.BorderWidth(borderW),
+		s.BorderColor(borderCol),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: s.RGBA(0, 0, 0, 0.08)}),
 		s.Cursor(s.CursorPointer),
+		s.Hover(s.BorderColor(s.Palette.Accent)),
 	).OnClick(func() {
 		sv.SelectedTaskSig.Set(t.Spec.ID)
 	}).Children(func() {
-		// Col 1: File & Source URI
-		ui.Column().Style(s.Width(0), s.Grow(4), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(t.ResolvedName).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
-			sub := t.Spec.URI
-			if t.Detail != "" {
-				sub = t.Detail + " · " + t.Spec.URI
-			}
-			if t.ErrorMsg != "" {
-				sub = t.ErrorMsg
-			}
-			ui.Text(sub).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-		})
-
-		// Col 2: Protocol Kind
-		ui.Box().Style(s.Width(84)).Children(func() {
-			badge.Pill(protocolLabel(t.Spec.Protocol), badge.ToneNeutral)
-		})
-
-		// Col 3: Progress Bar
-		ui.Column().Style(s.Width(0), s.Grow(3), s.Gap(3)).Children(func() {
-			tone := feedback.ToneAccent
-			if t.State == core.StateCompleted {
-				tone = feedback.ToneSuccess
-			} else if t.State == core.StateFailed {
-				tone = feedback.ToneDanger
-			}
-			feedback.Progress(pct, tone, fmt.Sprintf("%.1f%%", pct))
-		})
-
-		// Col 4: Rate & Size
-		ui.Column().Style(s.Width(154), s.Gap(2)).Children(func() {
-			rateStr := transfer.FormatRate(t.SpeedBPS)
-			if t.SpeedBPS <= 0 {
-				rateStr = "--"
-			}
-			ui.Text(rateStr).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Hex("#34d399")), s.SingleLine(true))
-			sizeStr := transfer.FormatBytes(t.BytesDone)
-			if t.BytesTotal > 0 {
-				sizeStr += " / " + transfer.FormatBytes(t.BytesTotal)
-			}
-			ui.Text(sizeStr).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-		})
-
-		// Col 5: Status Badge
-		ui.Box().Style(s.Width(86)).Children(func() {
-			lbl, tone := statusBadgeFor(t.State)
-			badge.Status(lbl, tone)
-		})
-
-		// Col 6: Unified Row Controls
-		ui.Row().Style(s.Width(132), s.Align(s.Center), s.Gap(4)).Children(func() {
-			if t.State == core.StateActive || t.State == core.StateProbing {
-				button.SecondarySM("Pause", func() {
-					sv.Mgr.Pause(t.Spec.ID)
-					sv.RefreshTasks()
+		// Top Row: File-Type Emblem + Title/Host + Speed & Icon Action Bar
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+			// Left: Tinted 42x42 Icon Tile + File Name & Metadata Chips
+			ui.Row().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Box().Style(
+					s.Width(42),
+					s.Height(42),
+					s.Shrink(0),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Radius(max(rad.MD, 8)),
+					s.Background(kindAccent.Alpha(0.14)),
+					s.BorderWidth(1),
+					s.BorderColor(kindAccent.Alpha(0.32)),
+					s.TextColor(kindAccent),
+				).Children(func() {
+					ui.Box().Style(s.Width(21), s.Height(21)).Children(func() { ui.Icon(fileIcon) })
 				})
-			} else if t.State == core.StatePaused || t.State == core.StateFailed || t.State == core.StateCanceled {
-				button.PrimarySM("Resume", func() {
-					sv.Mgr.Resume(t.Spec.ID)
-					sv.RefreshTasks()
+
+				ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(t.ResolvedName).Style(
+							s.FontSize(13),
+							s.FontWeight(s.Semibold),
+							s.TextColor(s.Palette.Text),
+							s.SingleLine(true),
+						)
+						lbl, tone := statusBadgeFor(t.State)
+						badge.Status(lbl, tone)
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(kindTag+" · "+hostLabelForURI(t.Spec.URI)).Style(
+							s.FontSize(11),
+							s.TextColor(s.Palette.TextMuted),
+							s.SingleLine(true),
+						)
+						ui.Text("·  "+etaText).Style(
+							s.FontSize(11),
+							s.TextColor(s.Palette.TextMuted),
+							s.SingleLine(true),
+						)
+					})
 				})
-			}
-			if t.State != core.StateCompleted && t.State != core.StateCanceled {
-				button.DangerSM("Cancel", func() {
-					sv.Mgr.Cancel(t.Spec.ID)
-					sv.RefreshTasks()
+			})
+
+			// Right: Live Throughput Readout + Tactile Icon Controls
+			ui.Row().Style(s.Align(s.Center), s.Gap(14), s.Shrink(0)).Children(func() {
+				if isActive && t.SpeedBPS > 0 {
+					ui.Column().Style(s.Align(s.End), s.Gap(1)).Children(func() {
+						ui.Text(transfer.FormatRate(t.SpeedBPS)).Style(
+							s.Font("monospace"),
+							s.FontSize(13),
+							s.FontWeight(s.Bold),
+							s.TextColor(s.LightDark(s.Hex("#059669"), s.Hex("#34d399"))),
+						)
+						ui.Text(fmt.Sprintf("%d streams", max(1, t.ActiveWorkers))).Style(
+							s.Font("monospace"),
+							s.FontSize(10),
+							s.TextColor(s.Palette.TextMuted),
+						)
+					})
+				}
+
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					if isActive {
+						cardIconActionBtn(IconPause, s.Palette.Text, rad.SM, func() {
+							sv.Mgr.Pause(t.Spec.ID)
+							sv.RefreshTasks()
+						})
+					} else if t.State == core.StatePaused || t.State == core.StateFailed || t.State == core.StateCanceled {
+						cardIconActionBtn(IconPlay, s.Palette.Accent, rad.SM, func() {
+							sv.Mgr.Resume(t.Spec.ID)
+							sv.RefreshTasks()
+						})
+					}
+					if t.State != core.StateCompleted && t.State != core.StateCanceled {
+						cardIconActionBtn(IconStop, s.LightDark(s.Hex("#dc2626"), s.Hex("#fb7185")), rad.SM, func() {
+							sv.Mgr.Cancel(t.Spec.ID)
+							sv.RefreshTasks()
+						})
+					}
+					cardIconActionBtn(icons.Trash, s.Palette.TextMuted, rad.SM, func() {
+						sv.Mgr.Remove(t.Spec.ID, false)
+						sv.RefreshTasks()
+					})
 				})
-			}
+			})
 		})
+
+		// Bottom Row: Fluid Gradient Progress Track with Specular Shimmer + Size Summary
+		ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			trackBg := s.LightDark(s.Hex("#e2e8f0"), s.Hex("#17233a"))
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Height(7),
+				s.Radius(99),
+				s.Background(trackBg),
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				if pct <= 0.1 || r.W < 4 {
+					return
+				}
+				fillW := max(6, r.W*(pct/100.0))
+				fromCol := s.Hex("#0ea5e9")
+				toCol := s.Hex("#10b981")
+				if t.State == core.StateCompleted {
+					fromCol = s.Hex("#10b981")
+					toCol = s.Hex("#34d399")
+				} else if t.State == core.StateFailed {
+					fromCol = s.Hex("#e11d48")
+					toCol = s.Hex("#fb7185")
+				} else if t.State == core.StatePaused {
+					fromCol = s.Hex("#d97706")
+					toCol = s.Hex("#fbbf24")
+				}
+
+				p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, ui.LinearGradient{
+					From:  fromCol,
+					To:    toCol,
+					Angle: 90,
+					Oklab: true,
+				}, r.H*0.5)
+
+				// Travelling specular highlight wave on active transfers
+				if isActive && effectsOn && fillW > 24 {
+					phase := float32(math.Mod(float64(p.Now().UnixMilli())/1100.0, 1.0))
+					shimW := min(64.0, fillW*0.35)
+					shimX := r.X + (fillW-shimW)*phase
+					p.Fill(ui.Rect{X: shimX, Y: r.Y, W: shimW, H: r.H}, s.RGBA(255, 255, 255, 0.34), r.H*0.5)
+				}
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				sizeStr := transfer.FormatBytes(t.BytesDone)
+				if t.BytesTotal > 0 {
+					sizeStr += " / " + transfer.FormatBytes(t.BytesTotal)
+				}
+				ui.Text(sizeStr).Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+
+				pctLabel := fmt.Sprintf("%.1f%%", pct)
+				if t.StealCount > 0 {
+					pctLabel = fmt.Sprintf("%d dynamic splits · %.1f%%", t.StealCount, pct)
+				}
+				ui.Text(pctLabel).Style(s.Font("monospace"), s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+			})
+		})
+	})
+}
+
+func cardIconActionBtn(ic *ui.SVG, tint s.Color, rad float32, onClick func()) {
+	ui.Box().Style(
+		s.Width(30),
+		s.Height(28),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Radius(max(rad, 6)),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.TextColor(tint),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.12))),
+	).OnClick(onClick).Children(func() {
+		ui.Box().Style(s.Width(14), s.Height(14)).Children(func() { ui.Icon(ic) })
 	})
 }
 
@@ -403,59 +590,76 @@ func renderLiveSegmentMatrix(k *wb.Kernel) {
 		selID := sv.SelectedTaskSig.Get()
 		snap, found := sv.Mgr.Get(selID)
 		if !found {
-			ui.Text("Select a download above to inspect its live multi-connection segment map and save path.").
-				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			ui.Text("Select any download card above to inspect its live 64-cell connection heatmap and destination path.").
+				Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 			return
+		}
+
+		rad := theme.ActiveRadiusTokens()
+		isLight := sv.AppRef != nil && sv.AppRef.IsLightSig.Get()
+		emptyCell := s.Hex("#17263f")
+		if isLight {
+			emptyCell = s.Hex("#dce4f0")
 		}
 
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text(fmt.Sprintf("%s  ->  %s", snap.ResolvedName, snap.DestPath)).
 					Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
-				ui.Text(fmt.Sprintf("Connections: %d · Dynamic Splits: %d", snap.ActiveWorkers, snap.StealCount)).
-					Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Hex("#38bdf8")))
+				ui.Text(fmt.Sprintf("Active Streams: %d · Work-Stealing Splits: %d", snap.ActiveWorkers, snap.StealCount)).
+					Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Accent))
 			})
 
-			// 64-Cell 0px Sharp Industrial Segment Bitmap
+			// 64-Cell Painter-Rendered Segment Heatmap with Breathing Glow on Active Cells
 			buckets := snap.Buckets
 			if len(buckets) == 0 {
 				buckets = make([]core.BucketState, 64)
 			}
-			ui.Row().Style(s.Width(s.Fill), s.Height(22), s.Gap(2)).Children(func() {
-				for _, bState := range buckets {
-					col := s.Hex("#132238")
+			cellR := min(rad.SM, 4)
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Height(24),
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				n := len(buckets)
+				if n == 0 || r.W < 64 {
+					return
+				}
+				gap := float32(2.5)
+				cellW := max(2, (r.W-gap*float32(n-1))/float32(n))
+				pulse := float32(0.78 + 0.22*math.Sin(float64(p.Now().UnixMilli())/190.0))
+
+				for i, bState := range buckets {
+					cx := r.X + float32(i)*(cellW+gap)
+					col := emptyCell
 					switch bState {
 					case core.BucketCompleted:
 						col = s.Hex("#10b981")
 					case core.BucketStolen:
-						col = s.Hex("#38bdf8")
+						col = s.Hex("#38bdf8").Alpha(pulse)
 					case core.BucketActive:
-						col = s.Hex("#0284c7")
+						col = s.Hex("#0284c7").Alpha(pulse)
 					}
-					ui.Box().Style(
-						s.Width(0),
-						s.Grow(1),
-						s.Height(s.Fill),
-						s.Radius(0),
-						s.Background(col),
-					)
+					p.Fill(ui.Rect{X: cx, Y: r.Y, W: cellW, H: r.H}, col, cellR)
 				}
 			})
 
-			// Legend Row
-			ui.Row().Style(s.Align(s.Center), s.Gap(14)).Children(func() {
-				legendItem("#10b981", "Completed Segment")
-				legendItem("#38bdf8", "Split & Accelerated")
-				legendItem("#0284c7", "Downloading")
-				legendItem("#132238", "Remaining")
+			ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
+				legendDot("#10b981", "Verified on Disk", cellR)
+				legendDot("#38bdf8", "Split & Accelerated", cellR)
+				legendDot("#0284c7", "Active Stream", cellR)
+				if isLight {
+					legendDot("#dce4f0", "Queued Range", cellR)
+				} else {
+					legendDot("#17263f", "Queued Range", cellR)
+				}
 			})
 		})
 	})
 }
 
-func legendItem(hexCol, label string) {
-	ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-		ui.Box().Style(s.Width(10), s.Height(10), s.Radius(0), s.Background(s.Hex(hexCol)))
-		ui.Text(label).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+func legendDot(hexCol, label string, r float32) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Box().Style(s.Width(10), s.Height(10), s.Radius(r), s.Background(s.Hex(hexCol)))
+		ui.Text(label).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 	})
 }

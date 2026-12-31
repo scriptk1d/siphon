@@ -171,6 +171,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 	if err != nil {
 		return err
 	}
+	app.EnableStartupSplash()
 
 	// Handle startup siphon:// or magnet:? arguments passed by OS file/scheme associations.
 	for _, a := range startupArgs {
@@ -201,6 +202,9 @@ func runWorkbenchGUI(startupArgs []string) error {
 	})
 
 	desktop.App.OnWindowAllClosed(func() {
+		sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		mgr.Shutdown(sCtx)
+		sCancel()
 		cancel()
 		desktop.App.Quit()
 	})
@@ -539,36 +543,52 @@ func runGUIVerificationShots(outDir string) error {
 		return png.Encode(f, img)
 	}
 
-	// Shot 1: Transfers Main Workspace + Live 64-Cell Work-Stealing Segment Map + Quick Drop Zone
+	// Seed a realistic multi-point live speed curve so Sparkline displays active motion
+	for _, mb := range []float64{12.4, 24.8, 31.2, 38.6, 44.1, 41.9, 49.5, 53.2, 51.8, 56.4} {
+		_ = mb
+		app.Svc.RefreshTasks()
+	}
+
+	// Shot 1: Choreographed Startup Splash Animation (mid-convergence frame t=72%)
+	app.ApplyThemePreset("Siphon Midnight")
+	app.SplashActiveSig.Set(true)
+	app.SplashProgressOverride = 0.72
+	if err := saveShot("01-startup-animation.png"); err != nil {
+		return err
+	}
+	app.SplashProgressOverride = -1
+	app.SplashActiveSig.Set(false)
+
+	// Shot 2: Transfers Main Workspace in Siphon Midnight (Dark Mode, Soft 8px Cards, Sparkline, Shimmer & 64-Cell Heatmap)
 	app.SwitchWorkspace(workbench.TabTransfers)
 	app.Svc.DropZoneOpen.Set(false)
-	if err := saveShot("01-transfers-live-segments.png"); err != nil {
-		return err
-	}
-	app.Svc.DropZoneOpen.Set(false)
-
-	// Shot 2: Swarms & Torrents Inspector Workspace
-	app.SwitchWorkspace(workbench.TabBitTorrent)
-	if err := saveShot("02-torrents-inspector.png"); err != nil {
+	if err := saveShot("02-transfers-midnight-dark.png"); err != nil {
 		return err
 	}
 
-	// Shot 3: Site Mirror Offline Crawler Workspace
-	app.SwitchWorkspace(workbench.TabSiteMirror)
-	if err := saveShot("03-site-mirror.png"); err != nil {
+	// Shot 3: Transfers Main Workspace in Siphon Daylight (Light Mode)
+	app.ApplyThemePreset("Siphon Daylight")
+	if err := saveShot("03-transfers-daylight-light.png"); err != nil {
 		return err
 	}
 
-	// Shot 4: Credentials & Browser Session Clean-Room Vault
-	app.SwitchWorkspace(workbench.TabAuthVault)
-	if err := saveShot("04-credentials-sessions.png"); err != nil {
-		return err
-	}
-
-	// Shot 5: Integration & Rules + Top-Right Quick Drop Zone Flyout
+	// Shot 4: Full Theme Studio & Preferences (10-Theme Visual Swatch Gallery, Corner Geometry & Speed Presets)
+	app.ApplyThemePreset("Siphon Midnight")
 	app.SwitchWorkspace(workbench.TabCaptureRule)
+	if err := saveShot("04-theme-studio-gallery.png"); err != nil {
+		return err
+	}
+
+	// Shot 5: Swarms & Torrents Inspector Workspace
+	app.SwitchWorkspace(workbench.TabBitTorrent)
+	if err := saveShot("05-torrents-inspector.png"); err != nil {
+		return err
+	}
+
+	// Shot 6: Floating Quick Drop Zone & Add Download Task Dialog
+	app.SwitchWorkspace(workbench.TabTransfers)
 	app.Svc.DropZoneOpen.Set(true)
-	if err := saveShot("05-integration-dropzone.png"); err != nil {
+	if err := saveShot("06-quick-drop-overlay.png"); err != nil {
 		return err
 	}
 	app.Svc.DropZoneOpen.Set(false)

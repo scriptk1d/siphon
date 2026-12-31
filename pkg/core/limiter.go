@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// RateLimiter implements a thread-safe token bucket bandwidth controller.
-// A limit of 0 or less disables throttling.
+// RateLimiter implements a thread-safe token bucket bandwidth controller with a lock-free
+// zero-allocation fast path whenever throttling is disabled (limitBPS <= 0).
 type RateLimiter struct {
 	limitBPS atomic.Int64
 	mu       sync.Mutex
@@ -32,10 +32,12 @@ func (r *RateLimiter) SetLimitBPS(bps int64) {
 		bps = 0
 	}
 	r.limitBPS.Store(bps)
-	r.mu.Lock()
-	r.tokens = float64(bps)
-	r.lastTick = time.Now()
-	r.mu.Unlock()
+	if bps > 0 {
+		r.mu.Lock()
+		r.tokens = float64(bps)
+		r.lastTick = time.Now()
+		r.mu.Unlock()
+	}
 }
 
 // LimitBPS returns the active bytes-per-second ceiling (0 = unlimited).
@@ -45,13 +47,17 @@ func (r *RateLimiter) LimitBPS() int64 {
 
 // WaitN blocks until n bytes are permitted by the token bucket or ctx is canceled.
 func (r *RateLimiter) WaitN(ctx context.Context, n int) error {
-	if n <= 0 {
+	if n <= 0 || r.limitBPS.Load() <= 0 {
 		return nil
 	}
+	want := float64(n)
 	for {
 		bps := r.limitBPS.Load()
 		if bps <= 0 {
-			return ctx.Err()
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
 		r.mu.Lock()
@@ -59,19 +65,19 @@ func (r *RateLimiter) WaitN(ctx context.Context, n int) error {
 		elapsed := now.Sub(r.lastTick).Seconds()
 		r.lastTick = now
 		maxBurst := float64(bps)
-		if maxBurst < float64(n) {
-			maxBurst = float64(n)
+		if maxBurst < want {
+			maxBurst = want
 		}
 		r.tokens += elapsed * float64(bps)
 		if r.tokens > maxBurst {
 			r.tokens = maxBurst
 		}
-		if r.tokens >= float64(n) {
-			r.tokens -= float64(n)
+		if r.tokens >= want {
+			r.tokens -= want
 			r.mu.Unlock()
 			return nil
 		}
-		deficit := float64(n) - r.tokens
+		deficit := want - r.tokens
 		waitDur := time.Duration(deficit / float64(bps) * float64(time.Second))
 		r.mu.Unlock()
 

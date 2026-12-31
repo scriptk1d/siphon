@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/ui"
 
 	"github.com/scriptk1d/siphon/pkg/authvault"
@@ -25,8 +26,8 @@ import (
 	"github.com/scriptk1d/siphon/pkg/workbench"
 )
 
-func TestWorkbenchEndToEndInteractionsAndZeroRadius(t *testing.T) {
-	payload := make([]byte, 512*1024)
+func TestWorkbenchThemesStartupAnimationAndConcurrentFrames(t *testing.T) {
+	payload := make([]byte, 768*1024)
 	_, _ = rand.Read(payload)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,21 +70,27 @@ func TestWorkbenchEndToEndInteractionsAndZeroRadius(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app.ThemeMgr.RadiusSM() != 0 || app.ThemeMgr.RadiusMD() != 0 || app.ThemeMgr.RadiusLG() != 0 {
-		t.Fatalf("expected strict 0px sharp industrial radius tokens, got %+v", app.ThemeMgr.Tokens())
-	}
 
 	tester := ui.NewTester(func() {
 		app.RenderRoot()
 	}, 1280, 800)
 	defer tester.Close()
 
-	// Verify frameless TitleBar OS drag region.
-	if !tester.DragRegionAt(ui.Point{X: 520, Y: 14}) {
-		t.Fatal("expected top 0px TitleBar to register OS window drag region")
+	if !tester.DragRegionAt(ui.Point{X: 460, Y: 14}) {
+		t.Fatal("expected frameless TitleBar to register OS window drag region")
 	}
 
-	// Submit a real multi-connection download through the GUI state and step through all 5 unified workspace tabs.
+	// 1. Exercise Startup Splash Animation across keyframes (0.25, 0.72, 1.0)
+	app.SplashActiveSig.Set(true)
+	for _, prog := range []float32{0.25, 0.72, 1.0} {
+		app.SplashProgressOverride = prog
+		tester.Frame()
+	}
+	app.SplashProgressOverride = -1
+	app.SplashActiveSig.Set(false)
+	tester.Frame()
+
+	// 2. Submit concurrent background transfers WHILE stepping UI frames to prove zero cross-goroutine Signal race!
 	snap, err := app.Svc.Mgr.Submit(core.TaskSpec{
 		URI:            srv.URL + "/sdk-linux-amd64.tar.zst",
 		MaxConnections: 8,
@@ -91,17 +98,19 @@ func TestWorkbenchEndToEndInteractionsAndZeroRadius(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
+		tester.Frame()
 		cur, _ := mgr.Get(snap.Spec.ID)
 		if cur.State == core.StateCompleted {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(8 * time.Millisecond)
 	}
 	app.Svc.RefreshTasks()
 	tester.Frame()
 
+	// 3. Step through all 5 workspace tabs
 	for _, tabID := range []workbench.WorkspaceTabID{
 		workbench.TabTransfers,
 		workbench.TabBitTorrent,
@@ -116,7 +125,21 @@ func TestWorkbenchEndToEndInteractionsAndZeroRadius(t *testing.T) {
 		}
 	}
 
-	// Render real pixel frame to guarantee zero panic or layout failure across the visual tree.
+	// 4. Exercise all 10 Dark & Light curated themes and all 3 corner geometries (8px, 4px, 0px)
+	for _, preset := range workbench.CuratedThemePresets() {
+		app.ApplyThemePreset(preset.ID)
+		tester.Frame()
+		if app.IsLightSig.Peek() != preset.IsLight {
+			t.Fatalf("theme %s IsLight mismatch: got %v, want %v", preset.ID, app.IsLightSig.Peek(), preset.IsLight)
+		}
+	}
+	for _, rad := range []float32{theme.RadiusSharp, theme.RadiusCompact, theme.RadiusRounded} {
+		app.SetCornerGeometry(rad)
+		tester.Frame()
+	}
+
+	// 5. Render full high-DPI RGBA pixel frame
+	app.ApplyThemePreset("Siphon Midnight")
 	app.SwitchWorkspace(workbench.TabTransfers)
 	app.Svc.DropZoneOpen.Set(true)
 	img := ui.Render(func() {
@@ -124,5 +147,30 @@ func TestWorkbenchEndToEndInteractionsAndZeroRadius(t *testing.T) {
 	}, 1280, 800, 1.5)
 	if img.Bounds().Dx() != 1920 || img.Bounds().Dy() != 1200 {
 		t.Fatalf("unexpected rendered frame dimensions: %v", img.Bounds())
+	}
+}
+
+func BenchmarkWorkbench60FPSFrameRender(b *testing.B) {
+	tmp := b.TempDir()
+	vault, _ := authvault.NewVault(tmp)
+	mgr, err := core.NewManager(filepath.Join(tmp, "store"), filepath.Join(tmp, "downloads"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	bt := bittorrent.NewDriver(vault)
+	app, err := workbench.NewApp(mgr, vault, bt, filepath.Join(tmp, "wb"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	tester := ui.NewTester(func() {
+		app.RenderRoot()
+	}, 1280, 800)
+	defer tester.Close()
+	tester.Frame()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tester.Frame()
 	}
 }

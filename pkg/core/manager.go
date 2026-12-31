@@ -24,20 +24,25 @@ import (
 type managedTask struct {
 	snap   TaskStatusSnapshot
 	cancel context.CancelFunc
+	doneCh chan struct{}
 }
+
+const speedHistoryLen = 48
 
 // Manager coordinates protocol drivers, persistent queue state, rate limiting, and reactive UI updates.
 type Manager struct {
-	mu          sync.RWMutex
-	storeDir    string
-	defaultDir  string
-	limiter     *RateLimiter
-	drivers     map[ProtocolKind]TransportDriver
-	driverOrder []TransportDriver
-	tasks       map[string]*managedTask
-	order       []string
-	subs        map[int]func()
-	nextSubID   int
+	mu           sync.RWMutex
+	storeDir     string
+	defaultDir   string
+	limiter      *RateLimiter
+	drivers      map[ProtocolKind]TransportDriver
+	driverOrder  []TransportDriver
+	tasks        map[string]*managedTask
+	order        []string
+	subs         map[int]func()
+	nextSubID    int
+	speedHistory []float64
+	lastSample   time.Time
 }
 
 // NewManager creates a transfer manager persisting state in storeDir and saving downloads to defaultDir.
@@ -57,12 +62,13 @@ func NewManager(storeDir, defaultDir string) (*Manager, error) {
 	_ = os.MkdirAll(defaultDir, 0o755)
 
 	m := &Manager{
-		storeDir:   storeDir,
-		defaultDir: defaultDir,
-		limiter:    NewRateLimiter(0),
-		drivers:    make(map[ProtocolKind]TransportDriver),
-		tasks:      make(map[string]*managedTask),
-		subs:       make(map[int]func()),
+		storeDir:     storeDir,
+		defaultDir:   defaultDir,
+		limiter:      NewRateLimiter(0),
+		drivers:      make(map[ProtocolKind]TransportDriver),
+		tasks:        make(map[string]*managedTask),
+		subs:         make(map[int]func()),
+		speedHistory: make([]float64, speedHistoryLen),
 	}
 	m.loadState()
 	return m, nil
@@ -108,6 +114,10 @@ func (m *Manager) Subscribe(fn func()) func() {
 
 func (m *Manager) notify() {
 	m.mu.RLock()
+	if len(m.subs) == 0 {
+		m.mu.RUnlock()
+		return
+	}
 	listeners := make([]func(), 0, len(m.subs))
 	for _, fn := range m.subs {
 		listeners = append(listeners, fn)
@@ -129,16 +139,16 @@ func inferFileName(rawURI string) string {
 	if err == nil {
 		if strings.EqualFold(u.Scheme, "magnet") {
 			if dn := u.Query().Get("dn"); dn != "" {
-				return filepath.Base(dn)
+				return SanitizeFileName(dn, "magnet-swarm")
 			}
 			return "magnet-swarm"
 		}
 		base := filepath.Base(u.Path)
 		if base != "" && base != "." && base != "/" {
-			return base
+			return SanitizeFileName(base, "download.bin")
 		}
 		if u.Host != "" {
-			return strings.ReplaceAll(u.Host, ":", "_")
+			return SanitizeFileName(strings.ReplaceAll(u.Host, ":", "_"), "download.bin")
 		}
 	}
 	return "download.bin"
@@ -151,7 +161,6 @@ func (m *Manager) resolveProtocolLocked(spec TaskSpec) (TransportDriver, error) 
 		}
 		return nil, fmt.Errorf("core: protocol driver %q is not mounted", spec.Protocol)
 	}
-	// Match more specialized drivers (stream, bittorrent) before generic HTTP.
 	for _, kind := range []ProtocolKind{ProtocolBitTorrent, ProtocolStreamMux, ProtocolSegmentedHTTP} {
 		if d, ok := m.drivers[kind]; ok && d.Supports(spec.URI) {
 			return d, nil
@@ -176,6 +185,9 @@ func (m *Manager) Submit(spec TaskSpec) (TaskStatusSnapshot, error) {
 	}
 	if spec.SaveDir == "" {
 		spec.SaveDir = m.defaultDir
+	}
+	if spec.FileName != "" {
+		spec.FileName = SanitizeFileName(spec.FileName, "")
 	}
 	if spec.MaxConnections <= 0 {
 		spec.MaxConnections = 8
@@ -219,7 +231,9 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 		mt.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
 	mt.cancel = cancel
+	mt.doneCh = doneCh
 	mt.snap.State = StateProbing
 	mt.snap.ErrorMsg = ""
 	mt.snap.AuthExpired = false
@@ -229,6 +243,7 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 	rep := &taskReporter{mgr: m, id: spec.ID}
 
 	go func() {
+		defer close(doneCh)
 		err := drv.Execute(ctx, spec, rep)
 		m.mu.Lock()
 		cur, ok := m.tasks[spec.ID]
@@ -236,48 +251,64 @@ func (m *Manager) startLocked(mt *managedTask, drv TransportDriver) {
 			m.mu.Unlock()
 			return
 		}
-		cur.cancel = nil
-		cur.snap.SpeedBPS = 0
-		cur.snap.ActiveWorkers = 0
-		cur.snap.UpdatedAt = time.Now()
+		// Guard against clobbering a freshly restarted run if Pause -> Resume happened rapidly.
+		if cur.doneCh == doneCh {
+			cur.cancel = nil
+			cur.snap.SpeedBPS = 0
+			cur.snap.ActiveWorkers = 0
+			cur.snap.UpdatedAt = time.Now()
 
-		switch {
-		case err == nil:
-			if spec.ExpectedSHA256 != "" && cur.snap.DestPath != "" {
-				cur.snap.State = StateVerifying
-				m.mu.Unlock()
-				m.notify()
+			switch {
+			case err == nil:
+				if spec.ExpectedSHA256 != "" && cur.snap.DestPath != "" {
+					cur.snap.State = StateVerifying
+					m.mu.Unlock()
+					m.notify()
 
-				vErr := verifyFileSHA256(cur.snap.DestPath, spec.ExpectedSHA256)
-				m.mu.Lock()
-				if vErr != nil {
-					cur.snap.State = StateFailed
-					cur.snap.ErrorMsg = vErr.Error()
+					vErr := verifyFileSHA256(cur.snap.DestPath, spec.ExpectedSHA256)
+					m.mu.Lock()
+					if vErr != nil {
+						cur.snap.State = StateFailed
+						cur.snap.ErrorMsg = vErr.Error()
+					} else {
+						cur.snap.State = StateCompleted
+						if cur.snap.BytesTotal > 0 {
+							cur.snap.BytesDone = cur.snap.BytesTotal
+						}
+						for i := range cur.snap.Buckets {
+							cur.snap.Buckets[i] = BucketCompleted
+						}
+						cur.snap.Detail = "SHA-256 verified"
+					}
 				} else {
 					cur.snap.State = StateCompleted
-					cur.snap.Detail = "SHA-256 verified"
+					if cur.snap.BytesTotal > 0 {
+						cur.snap.BytesDone = cur.snap.BytesTotal
+					}
+					for i := range cur.snap.Buckets {
+						cur.snap.Buckets[i] = BucketCompleted
+					}
 				}
-			} else {
-				cur.snap.State = StateCompleted
-				if cur.snap.BytesTotal > 0 {
-					cur.snap.BytesDone = cur.snap.BytesTotal
+			case errors.Is(err, context.Canceled):
+				if cur.snap.State != StatePaused && cur.snap.State != StateCanceled {
+					cur.snap.State = StatePaused
 				}
-				for i := range cur.snap.Buckets {
-					cur.snap.Buckets[i] = BucketCompleted
-				}
+			default:
+				cur.snap.State = StateFailed
+				cur.snap.ErrorMsg = err.Error()
 			}
-		case errors.Is(err, context.Canceled):
-			if cur.snap.State != StatePaused && cur.snap.State != StateCanceled {
-				cur.snap.State = StatePaused
-			}
-		default:
-			cur.snap.State = StateFailed
-			cur.snap.ErrorMsg = err.Error()
+			m.saveStateLocked()
 		}
-		m.saveStateLocked()
 		m.mu.Unlock()
 		m.notify()
 	}()
+}
+
+var verifyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 128*1024)
+		return &b
+	},
 }
 
 func verifyFileSHA256(path, expectedHex string) error {
@@ -287,7 +318,9 @@ func verifyFileSHA256(path, expectedHex string) error {
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	bp := verifyBufPool.Get().(*[]byte)
+	defer verifyBufPool.Put(bp)
+	if _, err := io.CopyBuffer(h, f, *bp); err != nil {
 		return err
 	}
 	got := hex.EncodeToString(h.Sum(nil))
@@ -297,7 +330,7 @@ func verifyFileSHA256(path, expectedHex string) error {
 	return nil
 }
 
-// Pause halts active network workers for id while preserving checkpoint metadata on disk.
+// Pause halts active network workers for id and waits briefly for checkpoint flush before returning.
 func (m *Manager) Pause(id string) bool {
 	m.mu.Lock()
 	mt, ok := m.tasks[id]
@@ -309,12 +342,21 @@ func (m *Manager) Pause(id string) bool {
 	mt.snap.SpeedBPS = 0
 	mt.snap.ActiveWorkers = 0
 	mt.snap.UpdatedAt = time.Now()
-	if mt.cancel != nil {
-		mt.cancel()
-		mt.cancel = nil
-	}
+	cancel := mt.cancel
+	doneCh := mt.doneCh
+	mt.cancel = nil
 	m.saveStateLocked()
 	m.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if doneCh != nil {
+		select {
+		case <-doneCh:
+		case <-time.After(750 * time.Millisecond):
+		}
+	}
 	m.notify()
 	return true
 }
@@ -323,6 +365,22 @@ func (m *Manager) Pause(id string) bool {
 func (m *Manager) Resume(id string) bool {
 	m.mu.Lock()
 	mt, ok := m.tasks[id]
+	if !ok || (mt.snap.State != StatePaused && mt.snap.State != StateFailed && mt.snap.State != StateCanceled) {
+		m.mu.Unlock()
+		return false
+	}
+	prevDone := mt.doneCh
+	m.mu.Unlock()
+
+	if prevDone != nil {
+		select {
+		case <-prevDone:
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+
+	m.mu.Lock()
+	mt, ok = m.tasks[id]
 	if !ok || (mt.snap.State != StatePaused && mt.snap.State != StateFailed && mt.snap.State != StateCanceled) {
 		m.mu.Unlock()
 		return false
@@ -351,14 +409,109 @@ func (m *Manager) Cancel(id string) bool {
 	mt.snap.SpeedBPS = 0
 	mt.snap.ActiveWorkers = 0
 	mt.snap.UpdatedAt = time.Now()
-	if mt.cancel != nil {
-		mt.cancel()
-		mt.cancel = nil
+	cancel := mt.cancel
+	mt.cancel = nil
+	m.saveStateLocked()
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	m.notify()
+	return true
+}
+
+// Remove deletes task id from the queue and optionally removes its partial/completed disk files.
+func (m *Manager) Remove(id string, deleteFiles bool) bool {
+	m.mu.Lock()
+	mt, ok := m.tasks[id]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	cancel := mt.cancel
+	doneCh := mt.doneCh
+	destPath := mt.snap.DestPath
+	delete(m.tasks, id)
+	for i, oid := range m.order {
+		if oid == id {
+			m.order = append(m.order[:i], m.order[i+1:]...)
+			break
+		}
 	}
 	m.saveStateLocked()
 	m.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if doneCh != nil {
+		select {
+		case <-doneCh:
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+	if deleteFiles && destPath != "" {
+		_ = os.Remove(destPath)
+		_ = os.Remove(destPath + ".siphon.meta")
+	}
 	m.notify()
 	return true
+}
+
+// ClearCompleted purges all completed or canceled entries from the queue history (keeping downloaded files intact).
+func (m *Manager) ClearCompleted() int {
+	m.mu.Lock()
+	removed := 0
+	kept := m.order[:0]
+	for _, id := range m.order {
+		mt, ok := m.tasks[id]
+		if !ok {
+			continue
+		}
+		if mt.snap.State == StateCompleted || mt.snap.State == StateCanceled {
+			delete(m.tasks, id)
+			removed++
+			continue
+		}
+		kept = append(kept, id)
+	}
+	m.order = kept
+	if removed > 0 {
+		m.saveStateLocked()
+	}
+	m.mu.Unlock()
+	if removed > 0 {
+		m.notify()
+	}
+	return removed
+}
+
+// Shutdown gracefully pauses all active tasks, flushes checkpoints, and saves queue state.
+func (m *Manager) Shutdown(ctx context.Context) {
+	m.mu.Lock()
+	var waits []chan struct{}
+	for _, mt := range m.tasks {
+		if mt.cancel != nil {
+			mt.snap.State = StatePaused
+			mt.snap.SpeedBPS = 0
+			mt.snap.ActiveWorkers = 0
+			mt.cancel()
+			mt.cancel = nil
+			if mt.doneCh != nil {
+				waits = append(waits, mt.doneCh)
+			}
+		}
+	}
+	m.saveStateLocked()
+	m.mu.Unlock()
+
+	for _, ch := range waits {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // List returns all tasks ordered newest-first.
@@ -407,6 +560,28 @@ func (m *Manager) AggregateTelemetry() (active int, totalSpeedBPS int64, complet
 	return active, totalSpeedBPS, completed
 }
 
+// RecordSpeedSample appends the current aggregate MB/s reading into the rolling 48-sample waveform ring.
+func (m *Manager) RecordSpeedSample() []float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var totalBPS int64
+	for _, mt := range m.tasks {
+		if mt.snap.State == StateActive || mt.snap.State == StateProbing {
+			totalBPS += mt.snap.SpeedBPS
+		}
+	}
+	now := time.Now()
+	if now.Sub(m.lastSample) >= 90*time.Millisecond {
+		m.lastSample = now
+		mbps := float64(totalBPS) / (1024.0 * 1024.0)
+		copy(m.speedHistory, m.speedHistory[1:])
+		m.speedHistory[len(m.speedHistory)-1] = mbps
+	}
+	out := make([]float64, len(m.speedHistory))
+	copy(out, m.speedHistory)
+	return out
+}
+
 func (m *Manager) stateFilePath() string {
 	if m.storeDir == "" {
 		return ""
@@ -429,10 +604,7 @@ func (m *Manager) saveStateLocked() {
 	if err != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, path)
-	}
+	_ = WriteFileAtomic(path, raw, 0o600)
 }
 
 func (m *Manager) loadState() {
@@ -452,10 +624,13 @@ func (m *Manager) loadState() {
 		return list[i].Spec.CreatedAt.Before(list[j].Spec.CreatedAt)
 	})
 	for _, sn := range list {
-		if sn.State == StateActive || sn.State == StateProbing {
+		if sn.State == StateActive || sn.State == StateProbing || sn.State == StateVerifying {
 			sn.State = StatePaused
 			sn.SpeedBPS = 0
 			sn.ActiveWorkers = 0
+		}
+		if len(sn.Buckets) == 0 {
+			sn.Buckets = make([]BucketState, 64)
 		}
 		m.tasks[sn.Spec.ID] = &managedTask{snap: sn}
 		m.order = append(m.order, sn.Spec.ID)
@@ -471,7 +646,7 @@ func (r *taskReporter) SetResolvedTarget(fileName, destPath string, totalBytes i
 	r.mgr.mu.Lock()
 	if mt, ok := r.mgr.tasks[r.id]; ok {
 		if fileName != "" {
-			mt.snap.ResolvedName = fileName
+			mt.snap.ResolvedName = SanitizeFileName(fileName, mt.snap.ResolvedName)
 		}
 		if destPath != "" {
 			mt.snap.DestPath = destPath

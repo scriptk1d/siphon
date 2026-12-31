@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +32,7 @@ const (
 	MethodSubmitTask     = "task.submit"
 	MethodListTasks      = "task.list"
 	MethodTaskControl    = "task.control"
+	MethodClearCompleted = "task.clear_completed"
 	MethodInspectTorrent = "torrent.inspect"
 	MethodListAuth       = "auth.list"
 	MethodAddAuth        = "auth.add"
@@ -38,6 +40,9 @@ const (
 	MethodHandoffSession = "auth.handoff_session"
 	MethodSetSpeedLimit  = "config.set_speed_limit"
 )
+
+// maxUnixSocketPathLen stays safely below macOS/BSD sockaddr_un.sun_path (104 bytes).
+const maxUnixSocketPathLen = 90
 
 // RequestEnvelope carries an authenticated local RPC call.
 type RequestEnvelope struct {
@@ -55,10 +60,11 @@ type ResponseEnvelope struct {
 	Error  string          `json:"error,omitempty"`
 }
 
-// TaskControlPayload requests pause, resume, or cancel on a task ID.
+// TaskControlPayload requests pause, resume, cancel, or remove on a task ID.
 type TaskControlPayload struct {
-	ID     string `json:"id"`
-	Action string `json:"action"` // "pause" | "resume" | "cancel"
+	ID          string `json:"id"`
+	Action      string `json:"action"` // "pause" | "resume" | "cancel" | "remove"
+	DeleteFiles bool   `json:"delete_files,omitempty"`
 }
 
 // PingResult reports active daemon health and aggregate throughput.
@@ -94,19 +100,27 @@ func tokenPathFor(endpoint string) string {
 	return filepath.Join(filepath.Dir(endpoint), "rpc.token")
 }
 
+func shortUnixSocketFor(endpoint string) string {
+	sum := sha256.Sum256([]byte(endpoint))
+	return filepath.Join("/tmp", "siphon-"+hex.EncodeToString(sum[:6])+".sock")
+}
+
 // Server hosts the local authenticated single-instance IPC control plane.
 type Server struct {
-	endpoint string
-	token    string
-	version  string
-	mgr      *core.Manager
-	vault    *authvault.Vault
-	bt       *bittorrent.Driver
-	ln       net.Listener
-	mu       sync.Mutex
+	endpoint   string
+	realSocket string
+	token      string
+	version    string
+	mgr        *core.Manager
+	vault      *authvault.Vault
+	bt         *bittorrent.Driver
+	ln         net.Listener
+	mu         sync.Mutex
 }
 
 // NewServer binds the local IPC socket and writes the 0600 authentication token.
+// On macOS/BSD where deep temporary paths exceed sockaddr_un.sun_path (104 bytes), NewServer
+// transparently binds a short /tmp/siphon-<hash>.sock (0600) and stores a pointer in endpoint.
 func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver) (*Server, error) {
 	if endpoint == "" {
 		endpoint = DefaultEndpoint()
@@ -115,7 +129,6 @@ func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *b
 		return nil, err
 	}
 
-	// Probe whether another live instance already owns the endpoint.
 	if cl := NewClient(endpoint); cl.Ping() == nil {
 		return nil, errors.New("ipc: another siphon instance is already listening")
 	}
@@ -125,37 +138,57 @@ func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *b
 	tok := hex.EncodeToString(rawTok[:])
 
 	var (
-		ln  net.Listener
-		err error
+		ln         net.Listener
+		realSocket string
+		err        error
 	)
 	if runtime.GOOS == "windows" {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		if err == nil {
-			_ = os.WriteFile(endpoint, []byte(ln.Addr().String()), 0o600)
+			_ = core.WriteFileAtomic(endpoint, []byte("tcp://"+ln.Addr().String()), 0o600)
+		}
+	} else if len(endpoint) > maxUnixSocketPathLen {
+		realSocket = shortUnixSocketFor(endpoint)
+		_ = os.Remove(realSocket)
+		ln, err = net.Listen("unix", realSocket)
+		if err == nil {
+			_ = os.Chmod(realSocket, 0o600)
+			_ = os.Remove(endpoint)
+			_ = core.WriteFileAtomic(endpoint, []byte("unix://"+realSocket), 0o600)
+		} else {
+			// Ultimate fallback to loopback TCP if /tmp Unix sockets are restricted.
+			realSocket = ""
+			ln, err = net.Listen("tcp", "127.0.0.1:0")
+			if err == nil {
+				_ = os.Remove(endpoint)
+				_ = core.WriteFileAtomic(endpoint, []byte("tcp://"+ln.Addr().String()), 0o600)
+			}
 		}
 	} else {
 		_ = os.Remove(endpoint)
 		ln, err = net.Listen("unix", endpoint)
 		if err == nil {
+			realSocket = endpoint
 			_ = os.Chmod(endpoint, 0o600)
 		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(tokenPathFor(endpoint), []byte(tok), 0o600); err != nil {
+	if err := core.WriteFileAtomic(tokenPathFor(endpoint), []byte(tok), 0o600); err != nil {
 		_ = ln.Close()
 		return nil, err
 	}
 
 	return &Server{
-		endpoint: endpoint,
-		token:    tok,
-		version:  "0.1.0",
-		mgr:      mgr,
-		vault:    vault,
-		bt:       bt,
-		ln:       ln,
+		endpoint:   endpoint,
+		realSocket: realSocket,
+		token:      tok,
+		version:    "0.1.0",
+		mgr:        mgr,
+		vault:      vault,
+		bt:         bt,
+		ln:         ln,
 	}, nil
 }
 
@@ -184,7 +217,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 }
 
-// Close shuts down the listener and removes stale socket files.
+// Close shuts down the listener and removes socket and pointer files.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,6 +225,9 @@ func (s *Server) Close() error {
 		return nil
 	}
 	err := s.ln.Close()
+	if s.realSocket != "" {
+		_ = os.Remove(s.realSocket)
+	}
 	if runtime.GOOS != "windows" {
 		_ = os.Remove(s.endpoint)
 	}
@@ -201,7 +237,7 @@ func (s *Server) Close() error {
 func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	enc := json.NewEncoder(conn)
 
 	for sc.Scan() {
@@ -256,10 +292,15 @@ func (s *Server) dispatch(method string, payload json.RawMessage) (any, error) {
 			ok = s.mgr.Resume(ctrl.ID)
 		case "cancel":
 			ok = s.mgr.Cancel(ctrl.ID)
+		case "remove":
+			ok = s.mgr.Remove(ctrl.ID, ctrl.DeleteFiles)
 		default:
 			return nil, fmt.Errorf("unknown control action %q", ctrl.Action)
 		}
 		return map[string]bool{"ok": ok}, nil
+	case MethodClearCompleted:
+		n := s.mgr.ClearCompleted()
+		return map[string]int{"cleared": n}, nil
 	case MethodInspectTorrent:
 		if s.bt == nil {
 			return nil, errors.New("bittorrent driver unavailable")
@@ -270,21 +311,27 @@ func (s *Server) dispatch(method string, payload json.RawMessage) (any, error) {
 		if err := json.Unmarshal(payload, &req); err != nil {
 			return nil, err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		return s.bt.Inspect(ctx, req.URI)
 	case MethodListAuth:
-		return map[string]any{
-			"rules":    s.vault.ListRules(),
-			"sessions": s.vault.ListSessions(),
-		}, nil
+		if s.vault == nil {
+			return []authvault.DomainCredentialRule{}, nil
+		}
+		return s.vault.ListRules(), nil
 	case MethodAddAuth:
+		if s.vault == nil {
+			return nil, errors.New("auth vault unavailable")
+		}
 		var rule authvault.DomainCredentialRule
 		if err := json.Unmarshal(payload, &rule); err != nil {
 			return nil, err
 		}
 		return s.vault.AddRule(rule), nil
 	case MethodRemoveAuth:
+		if s.vault == nil {
+			return nil, errors.New("auth vault unavailable")
+		}
 		var req struct {
 			ID string `json:"id"`
 		}
@@ -293,6 +340,9 @@ func (s *Server) dispatch(method string, payload json.RawMessage) (any, error) {
 		}
 		return map[string]bool{"ok": s.vault.RemoveRule(req.ID)}, nil
 	case MethodHandoffSession:
+		if s.vault == nil {
+			return nil, errors.New("auth vault unavailable")
+		}
 		var sess authvault.EphemeralBrowserSession
 		if err := json.Unmarshal(payload, &sess); err != nil {
 			return nil, err
@@ -300,24 +350,24 @@ func (s *Server) dispatch(method string, payload json.RawMessage) (any, error) {
 		return s.vault.HandoffSession(sess), nil
 	case MethodSetSpeedLimit:
 		var req struct {
-			LimitBPS int64 `json:"limit_bps"`
+			BytesPerSec int64 `json:"bytes_per_sec"`
 		}
 		if err := json.Unmarshal(payload, &req); err != nil {
 			return nil, err
 		}
-		s.mgr.Limiter().SetLimitBPS(req.LimitBPS)
+		s.mgr.Limiter().SetLimitBPS(req.BytesPerSec)
 		return map[string]int64{"limit_bps": s.mgr.Limiter().LimitBPS()}, nil
 	default:
-		return nil, fmt.Errorf("ipc: unsupported method %q", method)
+		return nil, fmt.Errorf("ipc: unknown method %q", method)
 	}
 }
 
-// Client connects to an active local Siphon IPC server.
+// Client speaks authenticated JSON-RPC to the active local siphon instance.
 type Client struct {
 	endpoint string
 }
 
-// NewClient creates a thin IPC client targeting endpoint (or DefaultEndpoint if empty).
+// NewClient constructs an IPC client targeting endpoint (or DefaultEndpoint if empty).
 func NewClient(endpoint string) *Client {
 	if endpoint == "" {
 		endpoint = DefaultEndpoint()
@@ -325,27 +375,47 @@ func NewClient(endpoint string) *Client {
 	return &Client{endpoint: endpoint}
 }
 
-// Call sends one authenticated RPC request and unmarshals the response into dst.
-func (c *Client) Call(method string, payload any, dst any) error {
+func (c *Client) dial() (net.Conn, error) {
+	st, err := os.Stat(c.endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if st.Mode()&os.ModeSocket != 0 {
+		return net.DialTimeout("unix", c.endpoint, 2*time.Second)
+	}
+	// Regular pointer file (Windows loopback TCP or macOS/BSD overlong Unix socket pointer).
+	raw, err := os.ReadFile(c.endpoint)
+	if err != nil {
+		return nil, err
+	}
+	target := strings.TrimSpace(string(raw))
+	switch {
+	case strings.HasPrefix(target, "unix://"):
+		return net.DialTimeout("unix", strings.TrimPrefix(target, "unix://"), 2*time.Second)
+	case strings.HasPrefix(target, "tcp://"):
+		return net.DialTimeout("tcp", strings.TrimPrefix(target, "tcp://"), 2*time.Second)
+	default:
+		return net.DialTimeout("tcp", target, 2*time.Second)
+	}
+}
+
+// Ping verifies whether an active siphon daemon or workbench instance is reachable.
+func (c *Client) Ping() error {
+	return c.Call(MethodPing, nil, nil)
+}
+
+// Call invokes method with payload and decodes the result into out (if non-nil).
+func (c *Client) Call(method string, payload any, out any) error {
 	tokBytes, err := os.ReadFile(tokenPathFor(c.endpoint))
 	if err != nil {
 		return err
 	}
-	var conn net.Conn
-	if runtime.GOOS == "windows" {
-		addrBytes, aErr := os.ReadFile(c.endpoint)
-		if aErr != nil {
-			return aErr
-		}
-		conn, err = net.DialTimeout("tcp", strings.TrimSpace(string(addrBytes)), 2*time.Second)
-	} else {
-		conn, err = net.DialTimeout("unix", c.endpoint, 2*time.Second)
-	}
+	conn, err := c.dial()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 
 	var rawPayload json.RawMessage
 	if payload != nil {
@@ -354,8 +424,9 @@ func (c *Client) Call(method string, payload any, dst any) error {
 			return err
 		}
 	}
+
 	req := RequestEnvelope{
-		ID:      "req_1",
+		ID:      "rpc_1",
 		Token:   strings.TrimSpace(string(tokBytes)),
 		Method:  method,
 		Payload: rawPayload,
@@ -364,21 +435,23 @@ func (c *Client) Call(method string, payload any, dst any) error {
 		return err
 	}
 
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	if !sc.Scan() {
+		if err := sc.Err(); err != nil {
+			return err
+		}
+		return errors.New("ipc: empty response from server")
+	}
 	var resp ResponseEnvelope
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+	if err := json.Unmarshal(sc.Bytes(), &resp); err != nil {
 		return err
 	}
 	if !resp.OK {
 		return errors.New(resp.Error)
 	}
-	if dst != nil && len(resp.Result) > 0 {
-		return json.Unmarshal(resp.Result, dst)
+	if out != nil && len(resp.Result) > 0 {
+		return json.Unmarshal(resp.Result, out)
 	}
 	return nil
-}
-
-// Ping checks whether a live local instance is reachable.
-func (c *Client) Ping() error {
-	var res PingResult
-	return c.Call(MethodPing, nil, &res)
 }

@@ -24,16 +24,29 @@ import (
 	"github.com/scriptk1d/siphon/pkg/core"
 )
 
-const defaultMinStealBytes = 128 * 1024
+const (
+	defaultMinStealBytes = 128 * 1024
+	streamChunkBufBytes  = 128 * 1024
+	maxSegmentRetries    = 4
+)
 
-type checkpointMeta struct {
-	URI        string           `json:"uri"`
-	TotalBytes int64            `json:"total_bytes"`
-	ETag       string           `json:"etag,omitempty"`
-	Spans      []core.RangeSpan `json:"spans"`
+var ioBufferPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, streamChunkBufBytes)
+		return &b
+	},
 }
 
-// Driver implements dynamic work-stealing segmented HTTP/HTTPS transfers with checkpoint resume.
+type checkpointMeta struct {
+	URI          string           `json:"uri"`
+	TotalBytes   int64            `json:"total_bytes"`
+	ETag         string           `json:"etag,omitempty"`
+	LastModified string           `json:"last_modified,omitempty"`
+	Spans        []core.RangeSpan `json:"spans"`
+}
+
+// Driver implements dynamic work-stealing segmented HTTP/HTTPS transfers with pooled buffers,
+// automatic transient fault retry, ETag consistency checks, and atomic checkpoint resume.
 type Driver struct {
 	client        *http.Client
 	vault         *authvault.Vault
@@ -46,10 +59,15 @@ func NewDriver(vault *authvault.Vault, minStealBytes int64) *Driver {
 		minStealBytes = defaultMinStealBytes
 	}
 	tr := &http.Transport{
-		MaxIdleConns:        128,
-		MaxIdleConnsPerHost: 32,
-		IdleConnTimeout:     60 * time.Second,
-		ForceAttemptHTTP2:   true,
+		MaxIdleConns:          256,
+		MaxIdleConnsPerHost:   64,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		ReadBufferSize:        32 * 1024,
+		WriteBufferSize:       8 * 1024,
+		DisableCompression:    true, // Preserve exact byte offsets and eliminate transparent gzip CPU overhead
+		ForceAttemptHTTP2:     true,
 	}
 	return &Driver{
 		client:        &http.Client{Transport: tr},
@@ -72,10 +90,10 @@ type probeInfo struct {
 	totalBytes   int64
 	acceptRanges bool
 	etag         string
+	lastModified string
 }
 
 func parseContentRangeTotal(hdr string) int64 {
-	// Format: "bytes 0-0/1048576"
 	slash := strings.LastIndexByte(hdr, '/')
 	if slash < 0 || slash+1 >= len(hdr) {
 		return -1
@@ -93,68 +111,135 @@ func parseContentRangeTotal(hdr string) int64 {
 
 func resolveDownloadName(spec core.TaskSpec, resp *http.Response) string {
 	if spec.FileName != "" {
-		return filepath.Base(spec.FileName)
+		return core.SanitizeFileName(spec.FileName, "download.bin")
 	}
 	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
 		if _, params, err := mime.ParseMediaType(cd); err == nil {
 			if fn := params["filename"]; fn != "" {
-				return filepath.Base(fn)
+				return core.SanitizeFileName(fn, "download.bin")
 			}
 		}
 	}
 	if resp.Request != nil && resp.Request.URL != nil {
 		base := filepath.Base(resp.Request.URL.Path)
 		if base != "" && base != "." && base != "/" {
-			return base
+			return core.SanitizeFileName(base, "download.bin")
 		}
 	}
 	if u, err := url.Parse(spec.URI); err == nil {
 		base := filepath.Base(u.Path)
 		if base != "" && base != "." && base != "/" {
-			return base
+			return core.SanitizeFileName(base, "download.bin")
 		}
 	}
 	return "download.bin"
 }
 
+func isRetryableStatus(code int) bool {
+	return code == http.StatusTooManyRequests ||
+		code == http.StatusRequestTimeout ||
+		code == http.StatusInternalServerError ||
+		code == http.StatusBadGateway ||
+		code == http.StatusServiceUnavailable ||
+		code == http.StatusGatewayTimeout
+}
+
+func formatRangeHeader(start, endInclusive int64) string {
+	var buf [48]byte
+	b := append(buf[:0], "bytes="...)
+	b = strconv.AppendInt(b, start, 10)
+	b = append(b, '-')
+	b = strconv.AppendInt(b, endInclusive, 10)
+	return string(b)
+}
+
+func sleepBackoff(ctx context.Context, attempt int) error {
+	delay := time.Duration(25*(1<<min(attempt, 5))) * time.Millisecond
+	timer := time.NewTimer(delay)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func (d *Driver) probe(ctx context.Context, spec core.TaskSpec, rep core.ProgressReporter) (probeInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URI, nil)
-	if err != nil {
-		return probeInfo{}, err
-	}
-	if d.vault != nil {
-		d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
-	}
-	req.Header.Set("Range", "bytes=0-0")
-
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return probeInfo{}, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		if rep != nil {
-			rep.MarkAuthExpired(fmt.Sprintf("HTTP %d authentication required or session expired", resp.StatusCode))
+	var lastErr error
+	for attempt := 0; attempt <= maxSegmentRetries; attempt++ {
+		if attempt > 0 {
+			if err := sleepBackoff(ctx, attempt-1); err != nil {
+				return probeInfo{}, err
+			}
 		}
-		return probeInfo{}, fmt.Errorf("segmented: HTTP %d authentication rejected", resp.StatusCode)
-	}
-	if resp.StatusCode >= 400 && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-		return probeInfo{}, fmt.Errorf("segmented: probe failed with HTTP %d", resp.StatusCode)
-	}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URI, nil)
+		if err != nil {
+			return probeInfo{}, err
+		}
+		if d.vault != nil {
+			d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
+		}
+		req.Header.Set("Range", "bytes=0-0")
 
-	info := probeInfo{
-		fileName: resolveDownloadName(spec, resp),
-		etag:     resp.Header.Get("ETag"),
+		resp, err := d.client.Do(req)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return probeInfo{}, ctx.Err()
+			}
+			continue
+		}
+
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			_ = resp.Body.Close()
+			if rep != nil {
+				rep.MarkAuthExpired(fmt.Sprintf("HTTP %d authentication required or session expired", resp.StatusCode))
+			}
+			return probeInfo{}, fmt.Errorf("segmented: HTTP %d authentication rejected", resp.StatusCode)
+		}
+		if isRetryableStatus(resp.StatusCode) {
+			_ = resp.Body.Close()
+			lastErr = fmt.Errorf("segmented: transient HTTP %d during probe", resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode >= 400 && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+			_ = resp.Body.Close()
+			return probeInfo{}, fmt.Errorf("segmented: probe failed with HTTP %d", resp.StatusCode)
+		}
+
+		info := probeInfo{
+			fileName:     resolveDownloadName(spec, resp),
+			etag:         strings.TrimSpace(resp.Header.Get("ETag")),
+			lastModified: strings.TrimSpace(resp.Header.Get("Last-Modified")),
+		}
+		if resp.StatusCode == http.StatusPartialContent {
+			info.acceptRanges = true
+			info.totalBytes = parseContentRangeTotal(resp.Header.Get("Content-Range"))
+		} else if resp.StatusCode == http.StatusOK {
+			info.acceptRanges = strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes")
+			info.totalBytes = resp.ContentLength
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		return info, nil
 	}
-	if resp.StatusCode == http.StatusPartialContent {
-		info.acceptRanges = true
-		info.totalBytes = parseContentRangeTotal(resp.Header.Get("Content-Range"))
-	} else if resp.StatusCode == http.StatusOK {
-		info.acceptRanges = strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes")
-		info.totalBytes = resp.ContentLength
+	return probeInfo{}, lastErr
+}
+
+func checkpointMatchesRemote(cm checkpointMeta, info probeInfo) bool {
+	if cm.TotalBytes != info.totalBytes || len(cm.Spans) == 0 {
+		return false
 	}
-	return info, nil
+	if cm.ETag != "" && info.etag != "" && !strings.HasPrefix(cm.ETag, "W/") && !strings.HasPrefix(info.etag, "W/") {
+		if cm.ETag != info.etag {
+			return false
+		}
+	}
+	if cm.ETag == "" && cm.LastModified != "" && info.lastModified != "" && cm.LastModified != info.lastModified {
+		return false
+	}
+	return true
 }
 
 // Execute runs dynamic work-stealing segmented HTTP download or single-stream fallback.
@@ -167,7 +252,10 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	if err := os.MkdirAll(spec.SaveDir, 0o755); err != nil {
 		return err
 	}
-	destPath := filepath.Join(spec.SaveDir, info.fileName)
+	destPath, err := core.SafeJoinUnder(spec.SaveDir, info.fileName)
+	if err != nil {
+		return err
+	}
 	metaPath := destPath + ".siphon.meta"
 
 	if rep != nil {
@@ -178,11 +266,11 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		return d.downloadSingleStream(ctx, spec, destPath, info.totalBytes, rep)
 	}
 
-	// Load or initialize sparse file & checkpoint spans.
+	// Load or initialize sparse file & checkpoint spans (invalidating stale data if remote ETag changed).
 	var savedSpans []core.RangeSpan
 	if rawMeta, mErr := os.ReadFile(metaPath); mErr == nil {
 		var cm checkpointMeta
-		if json.Unmarshal(rawMeta, &cm) == nil && cm.TotalBytes == info.totalBytes && (cm.ETag == "" || info.etag == "" || cm.ETag == info.etag) {
+		if json.Unmarshal(rawMeta, &cm) == nil && checkpointMatchesRemote(cm, info) {
 			if st, sErr := os.Stat(destPath); sErr == nil && st.Size() == info.totalBytes {
 				savedSpans = cm.Spans
 			}
@@ -209,10 +297,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		return nil
 	}
 
-	maxWorkers := spec.MaxConnections
-	if maxWorkers > 32 {
-		maxWorkers = 32
-	}
+	maxWorkers := min(max(spec.MaxConnections, 1), 32)
 
 	var (
 		activeWorkers atomic.Int32
@@ -224,58 +309,60 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 
 	saveCheckpoint := func() {
 		cm := checkpointMeta{
-			URI:        spec.URI,
-			TotalBytes: info.totalBytes,
-			ETag:       info.etag,
-			Spans:      planner.Snapshot(),
+			URI:          spec.URI,
+			TotalBytes:   info.totalBytes,
+			ETag:         info.etag,
+			LastModified: info.lastModified,
+			Spans:        planner.Snapshot(),
 		}
 		if raw, jErr := json.Marshal(cm); jErr == nil {
-			_ = os.WriteFile(metaPath, raw, 0o600)
+			_ = core.WriteFileAtomic(metaPath, raw, 0o600)
 		}
 	}
 
 	workerCtx, cancelWorkers := context.WithCancel(ctx)
 	defer cancelWorkers()
 
-	// Telemetry & checkpoint ticker
-	tickerDone := make(chan struct{})
-	go func() {
-		defer close(tickerDone)
-		tk := time.NewTicker(120 * time.Millisecond)
-		defer tk.Stop()
-		lastTime := time.Now()
-		var smoothSpeed int64
-		ticks := 0
-		for {
-			select {
-			case <-workerCtx.Done():
-				saveCheckpoint()
-				return
-			case now := <-tk.C:
-				dt := now.Sub(lastTime).Seconds()
-				lastTime = now
-				delta := bytesDelta.Swap(0)
-				if dt > 0 {
-					inst := int64(float64(delta) / dt)
-					if smoothSpeed == 0 {
-						smoothSpeed = inst
-					} else {
-						smoothSpeed = (smoothSpeed*3 + inst*2) / 5
+	var tickerDone chan struct{}
+	if rep != nil {
+		tickerDone = make(chan struct{})
+		go func() {
+			defer close(tickerDone)
+			tk := time.NewTicker(110 * time.Millisecond)
+			defer tk.Stop()
+			lastTime := time.Now()
+			var smoothSpeed int64
+			ticks := 0
+			bucketScratch := make([]core.BucketState, 64)
+			for {
+				select {
+				case <-workerCtx.Done():
+					return
+				case now := <-tk.C:
+					dt := now.Sub(lastTime).Seconds()
+					lastTime = now
+					delta := bytesDelta.Swap(0)
+					if dt > 0 {
+						inst := int64(float64(delta) / dt)
+						if smoothSpeed == 0 {
+							smoothSpeed = inst
+						} else {
+							smoothSpeed = (smoothSpeed*3 + inst*2) / 5
+						}
 					}
-				}
-				ticks++
-				if ticks%5 == 0 {
-					saveCheckpoint()
-				}
-				if rep != nil {
+					ticks++
+					if ticks%6 == 0 {
+						saveCheckpoint()
+					}
 					steals := int(stealCount.Load())
 					workers := int(activeWorkers.Load())
-					detail := fmt.Sprintf("%d streams · %d dynamic bisections", workers, steals)
-					rep.UpdateProgress(planner.CompletedBytes(), smoothSpeed, workers, steals, planner.RenderBuckets(64), detail)
+					planner.RenderBucketsInto(bucketScratch)
+					detail := fmt.Sprintf("%d active connections · %d dynamic splits", workers, steals)
+					rep.UpdateProgress(planner.CompletedBytes(), smoothSpeed, workers, steals, bucketScratch, detail)
 				}
 			}
-		}
-	}()
+		}()
+	}
 
 	var wg sync.WaitGroup
 	for w := 0; w < maxWorkers; w++ {
@@ -295,7 +382,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 				}
 
 				activeWorkers.Add(1)
-				wErr := d.transferSpan(workerCtx, spec, outFile, planner, span, &bytesDelta, rep)
+				wErr := d.transferSpanWithRetry(workerCtx, spec, info, outFile, planner, span, &bytesDelta, rep)
 				activeWorkers.Add(-1)
 
 				if wErr != nil {
@@ -316,7 +403,9 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 
 	wg.Wait()
 	cancelWorkers()
-	<-tickerDone
+	if tickerDone != nil {
+		<-tickerDone
+	}
 
 	if ctx.Err() != nil {
 		saveCheckpoint()
@@ -341,30 +430,70 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 	return nil
 }
 
-func (d *Driver) transferSpan(
+func (d *Driver) transferSpanWithRetry(
 	ctx context.Context,
 	spec core.TaskSpec,
+	info probeInfo,
 	outFile *os.File,
 	planner *core.SegmentPlanner,
 	span core.RangeSpan,
 	bytesDelta *atomic.Int64,
 	rep core.ProgressReporter,
 ) error {
-	if span.Current >= span.End {
-		return nil
+	offset := span.Current
+	var lastErr error
+
+	for attempt := 0; attempt <= maxSegmentRetries; attempt++ {
+		if offset >= span.End {
+			return nil
+		}
+		if attempt > 0 {
+			if err := sleepBackoff(ctx, attempt-1); err != nil {
+				return err
+			}
+		}
+
+		nextOff, done, retryable, err := d.streamRangeAttempt(ctx, spec, info, outFile, planner, span.ID, offset, span.End, bytesDelta, rep)
+		offset = nextOff
+		if done || err == nil {
+			return nil
+		}
+		lastErr = err
+		if !retryable || ctx.Err() != nil {
+			return err
+		}
 	}
+	return lastErr
+}
+
+func (d *Driver) streamRangeAttempt(
+	ctx context.Context,
+	spec core.TaskSpec,
+	info probeInfo,
+	outFile *os.File,
+	planner *core.SegmentPlanner,
+	spanID int,
+	startOffset int64,
+	initialEnd int64,
+	bytesDelta *atomic.Int64,
+	rep core.ProgressReporter,
+) (newOffset int64, done bool, retryable bool, err error) {
+	offset := startOffset
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URI, nil)
 	if err != nil {
-		return err
+		return offset, false, false, err
 	}
 	if d.vault != nil {
 		d.vault.DecorateRequest(req, spec.AuthProfileID, spec.EphemeralHdrs)
 	}
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", span.Current, span.End-1))
+	req.Header.Set("Range", formatRangeHeader(offset, initialEnd-1))
+	if info.etag != "" && !strings.HasPrefix(info.etag, "W/") {
+		req.Header.Set("If-Range", info.etag)
+	}
 
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return err
+		return offset, false, ctx.Err() == nil, err
 	}
 	defer resp.Body.Close()
 
@@ -372,14 +501,24 @@ func (d *Driver) transferSpan(
 		if rep != nil {
 			rep.MarkAuthExpired(fmt.Sprintf("HTTP %d session expired during segment fetch", resp.StatusCode))
 		}
-		return fmt.Errorf("segmented: HTTP %d unauthorized", resp.StatusCode)
+		return offset, false, false, fmt.Errorf("segmented: HTTP %d unauthorized", resp.StatusCode)
+	}
+	if isRetryableStatus(resp.StatusCode) {
+		return offset, false, true, fmt.Errorf("segmented: transient HTTP %d on range", resp.StatusCode)
+	}
+	// If server returned 200 OK instead of 206 PartialContent on a non-zero offset (e.g. If-Range mismatch because remote file mutated!),
+	// fail closed rather than splicing byte 0 onto offset!
+	if resp.StatusCode == http.StatusOK && offset > 0 {
+		return offset, false, false, errors.New("segmented: remote resource changed mid-transfer (If-Range mismatch)")
 	}
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("segmented: unexpected status %d on range [%d,%d)", resp.StatusCode, span.Current, span.End)
+		return offset, false, false, fmt.Errorf("segmented: unexpected status %d on range [%d,%d)", resp.StatusCode, offset, initialEnd)
 	}
 
-	buf := make([]byte, 32*1024)
-	offset := span.Current
+	bufPtr := ioBufferPool.Get().(*[]byte)
+	defer ioBufferPool.Put(bufPtr)
+	buf := *bufPtr
+
 	var limiter *core.RateLimiter
 	if rep != nil {
 		limiter = rep.Limiter()
@@ -390,27 +529,33 @@ func (d *Driver) transferSpan(
 		if n > 0 {
 			if limiter != nil {
 				if lErr := limiter.WaitN(ctx, n); lErr != nil {
-					return lErr
+					return offset, false, false, lErr
 				}
 			}
-			accepted, done := planner.Advance(span.ID, offset, int64(n))
+			accepted, spanDone := planner.Advance(spanID, offset, int64(n))
 			if accepted > 0 {
 				if _, wErr := outFile.WriteAt(buf[:accepted], offset); wErr != nil {
-					return wErr
+					return offset, false, false, wErr
 				}
 				offset += accepted
-				bytesDelta.Add(accepted)
+				if rep != nil {
+					bytesDelta.Add(accepted)
+				}
 			}
-			if done {
-				// Either span reached natural end or tail was bisected and stolen by a faster worker.
-				return nil
+			if spanDone {
+				return offset, true, false, nil
 			}
 		}
 		if errors.Is(rErr, io.EOF) {
-			return nil
+			// Check whether the server closed prematurely before fulfilling the remaining non-stolen bytes!
+			_, spanDone := planner.Advance(spanID, offset, 0)
+			if spanDone {
+				return offset, true, false, nil
+			}
+			return offset, false, true, io.ErrUnexpectedEOF
 		}
 		if rErr != nil {
-			return rErr
+			return offset, false, ctx.Err() == nil, rErr
 		}
 	}
 }
@@ -445,7 +590,10 @@ func (d *Driver) downloadSingleStream(
 	}
 	defer out.Close()
 
-	buf := make([]byte, 32*1024)
+	bufPtr := ioBufferPool.Get().(*[]byte)
+	defer ioBufferPool.Put(bufPtr)
+	buf := *bufPtr
+
 	var written int64
 	start := time.Now()
 	var limiter *core.RateLimiter
@@ -471,7 +619,7 @@ func (d *Driver) downloadSingleStream(
 				if el > 0 {
 					spd = int64(float64(written) / el)
 				}
-				rep.UpdateProgress(written, spd, 1, 0, nil, "1 stream (non-range)")
+				rep.UpdateProgress(written, spd, 1, 0, nil, "1 connection (stream)")
 			}
 		}
 		if errors.Is(rErr, io.EOF) {
@@ -480,6 +628,9 @@ func (d *Driver) downloadSingleStream(
 		if rErr != nil {
 			return rErr
 		}
+	}
+	if totalBytes > 0 && written < totalBytes {
+		return fmt.Errorf("segmented: truncated stream (%d/%d bytes)", written, totalBytes)
 	}
 	return out.Sync()
 }

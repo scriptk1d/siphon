@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/scriptk1d/siphon/pkg/core"
 )
 
 // AuthScheme identifies the authentication mechanism bound to a domain/path rule.
@@ -152,7 +154,6 @@ func (v *Vault) HandoffSession(sess EphemeralBrowserSession) EphemeralBrowserSes
 	if sess.Captured.IsZero() {
 		sess.Captured = time.Now()
 	}
-	// Replace older session for the same host to keep freshest cookies.
 	filtered := v.sessions[:0]
 	for _, existing := range v.sessions {
 		if existing.Host != sess.Host || sess.Host == "" {
@@ -161,6 +162,13 @@ func (v *Vault) HandoffSession(sess EphemeralBrowserSession) EphemeralBrowserSes
 	}
 	v.sessions = append(filtered, sess)
 	return sess
+}
+
+// ClearSessions purges ephemeral inherited browser cookies from memory.
+func (v *Vault) ClearSessions() {
+	v.mu.Lock()
+	v.sessions = nil
+	v.mu.Unlock()
 }
 
 // ListSessions returns active inherited browser sessions.
@@ -179,7 +187,7 @@ func hostMatchesGlob(pattern, host string) bool {
 		return true
 	}
 	if strings.HasPrefix(pattern, "*.") {
-		suffix := pattern[1:] // ".example.com"
+		suffix := pattern[1:]
 		return strings.HasSuffix(host, suffix) || host == pattern[2:]
 	}
 	ok, _ := path.Match(pattern, host)
@@ -202,7 +210,6 @@ func (v *Vault) DecorateRequest(req *http.Request, profileID string, taskHeaders
 		}
 
 		v.mu.RLock()
-		// 1. Apply matching persisted domain credential rule
 		for _, r := range v.rules {
 			match := (profileID != "" && r.ID == profileID) ||
 				(profileID == "" && hostMatchesGlob(r.HostGlob, host) && strings.HasPrefix(reqPath, r.PathPrefix))
@@ -225,7 +232,6 @@ func (v *Vault) DecorateRequest(req *http.Request, profileID string, taskHeaders
 			break
 		}
 
-		// 2. Apply inherited browser session for matching host
 		for i := len(v.sessions) - 1; i >= 0; i-- {
 			s := v.sessions[i]
 			if s.Host != "" && hostMatchesGlob(s.Host, host) {
@@ -249,9 +255,8 @@ func (v *Vault) DecorateRequest(req *http.Request, profileID string, taskHeaders
 		v.mu.RUnlock()
 	}
 
-	// 3. Explicit per-task headers take highest priority
 	for hk, hv := range taskHeaders {
-		if strings.TrimSpace(hk) != "" {
+		if strings.TrimSpace(hk) != "" && !strings.ContainsAny(hk+hv, "\r\n") {
 			req.Header.Set(hk, hv)
 		}
 	}
@@ -265,10 +270,7 @@ func (v *Vault) saveLocked() {
 	if err != nil {
 		return
 	}
-	tmp := v.storeFile + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, v.storeFile)
-	}
+	_ = core.WriteFileAtomic(v.storeFile, raw, 0o600)
 }
 
 func (v *Vault) load() {

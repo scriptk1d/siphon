@@ -23,6 +23,8 @@ import (
 	"github.com/scriptk1d/siphon/pkg/core"
 )
 
+const maxMirrorAssetBytes = 64 * 1024 * 1024 // 64 MiB cap per crawled page/asset
+
 var (
 	attrLinkRe = regexp.MustCompile(`(?i)\b(href|src)\s*=\s*["']([^"'#?]+)(?:\?[^"'#]*)?["']`)
 	cssURLRe   = regexp.MustCompile(`(?i)url\(\s*["']?([^"')#?]+)(?:\?[^"')#]*)?["']?\s*\)`)
@@ -54,13 +56,17 @@ type crawlNode struct {
 }
 
 func localRelPathForURL(u *url.URL, isHTML bool) string {
-	clean := path.Clean(u.Path)
+	clean := path.Clean("/" + u.Path)
 	if clean == "." || clean == "/" || strings.HasSuffix(u.Path, "/") {
 		clean = path.Join(clean, "index.html")
 	} else if isHTML && filepath.Ext(clean) == "" {
 		clean += ".html"
 	}
-	return strings.TrimPrefix(clean, "/")
+	res := strings.TrimPrefix(clean, "/")
+	if res == "" {
+		return "index.html"
+	}
+	return res
 }
 
 func rewriteOfflineReferences(content string, pageURL, rootURL *url.URL, pageRelPath string) (string, []*url.URL) {
@@ -121,7 +127,7 @@ func rewriteOfflineReferences(content string, pageURL, rootURL *url.URL, pageRel
 // Execute crawls a site graph up to spec.MaxDepth, rewrites links for offline viewing, and optionally bundles a .zip archive.
 func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.ProgressReporter) error {
 	rootURL, err := url.Parse(strings.TrimSpace(spec.URI))
-	if err != nil || rootURL.Host == "" {
+	if err != nil || rootURL.Host == "" || (rootURL.Scheme != "http" && rootURL.Scheme != "https") {
 		return errors.New("crawler: invalid root site URL")
 	}
 	maxDepth := spec.MaxDepth
@@ -129,8 +135,11 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		maxDepth = 2
 	}
 
-	siteSlug := strings.ReplaceAll(rootURL.Host, ":", "_")
-	mirrorRoot := filepath.Join(spec.SaveDir, siteSlug+"-mirror")
+	siteSlug := core.SanitizeFileName(strings.ReplaceAll(rootURL.Host, ":", "_"), "site")
+	mirrorRoot, err := core.SafeJoinUnder(spec.SaveDir, siteSlug+"-mirror")
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(mirrorRoot, 0o755); err != nil {
 		return err
 	}
@@ -153,10 +162,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 		start      = time.Now()
 	)
 
-	workers := spec.MaxConnections
-	if workers <= 0 {
-		workers = 4
-	}
+	workers := min(max(spec.MaxConnections, 1), 16)
 
 	for len(currentLevel) > 0 {
 		if ctx.Err() != nil {
@@ -204,7 +210,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 					}
 					return
 				}
-				body, rErr := io.ReadAll(resp.Body)
+				body, rErr := io.ReadAll(io.LimitReader(resp.Body, maxMirrorAssetBytes))
 				if rErr != nil {
 					return
 				}
@@ -237,9 +243,9 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 					}
 				}
 
-				fullOut := filepath.Join(mirrorRoot, filepath.FromSlash(relPath))
-				if err := os.MkdirAll(filepath.Dir(fullOut), 0o755); err == nil {
-					if os.WriteFile(fullOut, outBytes, 0o644) == nil {
+				fullOut, jErr := core.SafeJoinUnder(mirrorRoot, relPath)
+				if jErr == nil {
+					if core.WriteFileAtomic(fullOut, outBytes, 0o644) == nil {
 						nextMu.Lock()
 						savedFiles = append(savedFiles, fullOut)
 						totalBytes += int64(len(outBytes))
@@ -253,7 +259,7 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 							for b := 0; b < min(64, cnt*4); b++ {
 								buckets[b] = core.BucketCompleted
 							}
-							rep.UpdateProgress(tb, int64(float64(tb)/el), workers, 0, buckets, fmt.Sprintf("Mirrored %d offline assets (depth %d/%d)", cnt, node.depth, maxDepth))
+							rep.UpdateProgress(tb, int64(float64(tb)/el), workers, 0, buckets, fmt.Sprintf("Saved %d offline pages/assets (depth %d/%d)", cnt, node.depth, maxDepth))
 						}
 					}
 				}
@@ -276,16 +282,14 @@ func (d *Driver) Execute(ctx context.Context, spec core.TaskSpec, rep core.Progr
 }
 
 func zipDirectory(srcDir, outZip string) error {
-	zf, err := os.Create(outZip)
+	tmpZip := outZip + ".tmp"
+	zf, err := os.Create(tmpZip)
 	if err != nil {
 		return err
 	}
-	defer zf.Close()
-
 	zw := zip.NewWriter(zf)
-	defer zw.Close()
 
-	return filepath.Walk(srcDir, func(p string, info os.FileInfo, err error) error {
+	walkErr := filepath.Walk(srcDir, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return err
 		}
@@ -305,4 +309,26 @@ func zipDirectory(srcDir, outZip string) error {
 		_, err = io.Copy(w, f)
 		return err
 	})
+	if walkErr != nil {
+		_ = zw.Close()
+		_ = zf.Close()
+		_ = os.Remove(tmpZip)
+		return walkErr
+	}
+	if err := zw.Close(); err != nil {
+		_ = zf.Close()
+		_ = os.Remove(tmpZip)
+		return err
+	}
+	if err := zf.Sync(); err != nil {
+		_ = zf.Close()
+		_ = os.Remove(tmpZip)
+		return err
+	}
+	if err := zf.Close(); err != nil {
+		_ = os.Remove(tmpZip)
+		return err
+	}
+	_ = os.Remove(outZip)
+	return os.Rename(tmpZip, outZip)
 }

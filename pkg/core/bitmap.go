@@ -6,6 +6,7 @@ package core
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // ErrNoStealableRange indicates no active or unassigned segment can be claimed or split.
@@ -39,13 +40,17 @@ func (r RangeSpan) Remaining() int64 {
 	return r.End - r.Current
 }
 
-// SegmentPlanner coordinates sparse byte intervals and dynamic work-stealing bisection.
+// SegmentPlanner coordinates sparse byte intervals and dynamic work-stealing bisection
+// with pre-allocated span storage and O(1) direct-indexed Advance hot paths.
 type SegmentPlanner struct {
-	mu            sync.Mutex
-	totalBytes    int64
-	minStealBytes int64
-	nextID        int
-	spans         []RangeSpan
+	mu             sync.Mutex
+	totalBytes     int64
+	minStealBytes  int64
+	completedBytes atomic.Int64
+	doneSum        int64
+	nextID         int
+	spans          []RangeSpan
+	idToIdx        map[int]int
 }
 
 // NewSegmentPlanner initializes a range planner for a file of totalBytes.
@@ -57,6 +62,7 @@ func NewSegmentPlanner(totalBytes, minStealBytes int64) *SegmentPlanner {
 		totalBytes:    totalBytes,
 		minStealBytes: minStealBytes,
 		nextID:        1,
+		spans:         make([]RangeSpan, 0, 32),
 	}
 	if totalBytes > 0 {
 		p.spans = append(p.spans, RangeSpan{
@@ -79,27 +85,64 @@ func RestoreSegmentPlanner(totalBytes, minStealBytes int64, saved []RangeSpan) *
 		minStealBytes = 128 * 1024
 	}
 	maxID := 0
-	cloned := make([]RangeSpan, len(saved))
+	capHint := max(32, len(saved)+16)
+	cloned := make([]RangeSpan, len(saved), capHint)
+	var doneSum int64
+	needMap := false
 	for i, sp := range saved {
 		sp.Active = false
+		if sp.Current < sp.Start {
+			sp.Current = sp.Start
+		}
+		if sp.Current > sp.End {
+			sp.Current = sp.End
+		}
 		cloned[i] = sp
+		doneSum += sp.Current - sp.Start
+		if sp.ID != i {
+			needMap = true
+		}
 		if sp.ID >= maxID {
 			maxID = sp.ID + 1
 		}
 	}
-	return &SegmentPlanner{
+	p := &SegmentPlanner{
 		totalBytes:    totalBytes,
 		minStealBytes: minStealBytes,
 		nextID:        maxID,
 		spans:         cloned,
 	}
+	p.doneSum = doneSum
+	p.completedBytes.Store(doneSum)
+	if needMap {
+		p.idToIdx = make(map[int]int, capHint)
+		for idx, sp := range cloned {
+			p.idToIdx[sp.ID] = idx
+		}
+	}
+	return p
 }
 
 // TotalBytes returns the total resource size managed by the planner.
 func (p *SegmentPlanner) TotalBytes() int64 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	return p.totalBytes
+}
+
+func (p *SegmentPlanner) lookupLocked(spanID int) *RangeSpan {
+	if spanID >= 0 && spanID < len(p.spans) && p.spans[spanID].ID == spanID {
+		return &p.spans[spanID]
+	}
+	if p.idToIdx != nil {
+		if idx, ok := p.idToIdx[spanID]; ok && idx >= 0 && idx < len(p.spans) {
+			return &p.spans[idx]
+		}
+	}
+	for i := range p.spans {
+		if p.spans[i].ID == spanID {
+			return &p.spans[i]
+		}
+	}
+	return nil
 }
 
 // ClaimOrBisect assigns an idle incomplete span if available, or bisects the largest active tail.
@@ -120,7 +163,6 @@ func (p *SegmentPlanner) ClaimOrBisect() (RangeSpan, error) {
 func (p *SegmentPlanner) BisectSlowest() (RangeSpan, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// If span 0 has not even been activated yet, activate it first so unit callers work seamlessly.
 	if len(p.spans) == 1 && !p.spans[0].Active && p.spans[0].Remaining() >= p.minStealBytes*2 {
 		p.spans[0].Active = true
 	}
@@ -130,9 +172,13 @@ func (p *SegmentPlanner) BisectSlowest() (RangeSpan, error) {
 func (p *SegmentPlanner) bisectLocked() (RangeSpan, error) {
 	bestIdx := -1
 	var bestRem int64
+	minSplit := p.minStealBytes * 2
 	for i := range p.spans {
-		rem := p.spans[i].Remaining()
-		if p.spans[i].Active && rem >= p.minStealBytes*2 && rem > bestRem {
+		if !p.spans[i].Active {
+			continue
+		}
+		rem := p.spans[i].End - p.spans[i].Current
+		if rem >= minSplit && rem > bestRem {
 			bestRem = rem
 			bestIdx = i
 		}
@@ -143,91 +189,84 @@ func (p *SegmentPlanner) bisectLocked() (RangeSpan, error) {
 
 	victim := &p.spans[bestIdx]
 	mid := victim.Current + (victim.End-victim.Current)/2
+	id := p.nextID
+	p.nextID++
 	stolen := RangeSpan{
-		ID:      p.nextID,
+		ID:      id,
 		Start:   mid,
 		Current: mid,
 		End:     victim.End,
 		Active:  true,
 		Stolen:  true,
 	}
-	p.nextID++
 	victim.End = mid
+	newIdx := len(p.spans)
 	p.spans = append(p.spans, stolen)
+	if p.idToIdx != nil {
+		p.idToIdx[id] = newIdx
+	}
 	return stolen, nil
 }
 
-// Advance records up to delta newly read bytes for spanID, clamping strictly at the current End
+// Advance records up to delta newly read bytes for spanID in O(1), clamping strictly at the current End
 // (which may have been truncated mid-flight by a work-stealing bisection).
 func (p *SegmentPlanner) Advance(spanID int, offset int64, delta int64) (accepted int64, done bool) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	for i := range p.spans {
-		sp := &p.spans[i]
-		if sp.ID != spanID {
-			continue
-		}
-		if offset != sp.Current || sp.Current >= sp.End {
+	sp := p.lookupLocked(spanID)
+	if sp == nil || offset != sp.Current || sp.Current >= sp.End {
+		if sp != nil {
 			sp.Active = false
-			return 0, true
 		}
-		rem := sp.End - sp.Current
-		if delta >= rem {
-			accepted = rem
-			sp.Current = sp.End
-			sp.Active = false
-			return accepted, true
-		}
-		sp.Current += delta
-		return delta, false
+		p.mu.Unlock()
+		return 0, true
 	}
-	return 0, true
+	rem := sp.End - sp.Current
+	if delta >= rem {
+		accepted = rem
+		sp.Current = sp.End
+		sp.Active = false
+		p.doneSum += accepted
+		p.completedBytes.Store(p.doneSum)
+		p.mu.Unlock()
+		return accepted, true
+	}
+	sp.Current += delta
+	p.doneSum += delta
+	p.completedBytes.Store(p.doneSum)
+	p.mu.Unlock()
+	return delta, false
 }
 
 // ReleaseSpan marks spanID inactive on transient worker error so another worker can resume it.
 func (p *SegmentPlanner) ReleaseSpan(spanID int) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for i := range p.spans {
-		if p.spans[i].ID == spanID {
-			p.spans[i].Active = false
-			return
-		}
+	if sp := p.lookupLocked(spanID); sp != nil {
+		sp.Active = false
 	}
+	p.mu.Unlock()
 }
 
-// CompletedBytes sums all persisted bytes across all spans.
+// CompletedBytes returns the lock-free total persisted bytes across all spans.
 func (p *SegmentPlanner) CompletedBytes() int64 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var sum int64
-	for _, sp := range p.spans {
-		if sp.Current > sp.Start {
-			done := sp.Current - sp.Start
-			limit := sp.End - sp.Start
-			if done > limit {
-				done = limit
-			}
-			sum += done
-		}
-	}
-	return sum
+	return p.completedBytes.Load()
 }
 
 // IsComplete reports whether every byte in [0, totalBytes) has been written.
 func (p *SegmentPlanner) IsComplete() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.totalBytes <= 0 {
 		return false
 	}
+	if p.completedBytes.Load() < p.totalBytes {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var sum int64
-	for _, sp := range p.spans {
-		if sp.Current < sp.End {
+	for i := range p.spans {
+		if p.spans[i].Current < p.spans[i].End {
 			return false
 		}
-		sum += sp.End - sp.Start
+		sum += p.spans[i].End - p.spans[i].Start
 	}
 	return sum == p.totalBytes
 }
@@ -247,15 +286,28 @@ func (p *SegmentPlanner) RenderBuckets(n int) []BucketState {
 		return nil
 	}
 	out := make([]BucketState, n)
+	p.RenderBucketsInto(out)
+	return out
+}
+
+// RenderBucketsInto fills dst with the visual cell states without allocating a new slice.
+func (p *SegmentPlanner) RenderBucketsInto(dst []BucketState) {
+	n := len(dst)
+	if n == 0 {
+		return
+	}
+	clear(dst)
+	if p.totalBytes <= 0 {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.totalBytes <= 0 {
-		return out
-	}
+	tot := p.totalBytes
+	n64 := int64(n)
 	for b := 0; b < n; b++ {
-		bStart := int64(b) * p.totalBytes / int64(n)
-		bEnd := int64(b+1) * p.totalBytes / int64(n)
+		bStart := int64(b) * tot / n64
+		bEnd := int64(b+1) * tot / n64
 		if bEnd <= bStart {
 			bEnd = bStart + 1
 		}
@@ -265,12 +317,12 @@ func (p *SegmentPlanner) RenderBuckets(n int) []BucketState {
 		anyStolen := false
 		covered := false
 
-		for _, sp := range p.spans {
-			ovStart := max(bStart, sp.Start)
-			ovEnd := min(bEnd, sp.End)
-			if ovEnd <= ovStart {
+		for i := range p.spans {
+			sp := &p.spans[i]
+			if sp.End <= bStart || sp.Start >= bEnd {
 				continue
 			}
+			ovEnd := min(bEnd, sp.End)
 			covered = true
 			if sp.Current < ovEnd {
 				allDone = false
@@ -285,14 +337,13 @@ func (p *SegmentPlanner) RenderBuckets(n int) []BucketState {
 
 		switch {
 		case covered && allDone:
-			out[b] = BucketCompleted
+			dst[b] = BucketCompleted
 		case anyStolen:
-			out[b] = BucketStolen
+			dst[b] = BucketStolen
 		case anyActive:
-			out[b] = BucketActive
+			dst[b] = BucketActive
 		default:
-			out[b] = BucketPending
+			dst[b] = BucketPending
 		}
 	}
-	return out
 }
