@@ -4,6 +4,7 @@
 package workbench_test
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -113,6 +114,11 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	}()
 	bt := bittorrent.NewDriver(vault)
 	mgr.RegisterDriver(segmented.NewDriver(vault, 64*1024))
 	mgr.RegisterDriver(stream.NewDriver(vault))
@@ -130,10 +136,15 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 	defer tester.Close()
 	tester.Frame()
 
-	shotDir := "/tmp/siphon-e2e"
-	_ = os.MkdirAll(shotDir, 0o755)
+	shotDir := os.Getenv("SIPHON_E2E_SHOTS_DIR")
+	if shotDir != "" {
+		_ = os.MkdirAll(shotDir, 0o755)
+	}
 	saveShot := func(name string) {
 		tester.Frame()
+		if shotDir == "" {
+			return
+		}
 		img := tester.Image()
 		if img == nil {
 			return
@@ -395,7 +406,7 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 		t.Fatalf("expected Transfers tab active after clicking left rail Tasks, got %s", app.Kernel.ActiveTabID.Peek())
 	}
 	throttleSlow.Store(true)
-	_, _ = mgr.Submit(core.TaskSpec{URI: srv.URL + "/slow-flicker-check.bin", MaxConnections: 4})
+	flickerSnap, _ := mgr.Submit(core.TaskSpec{URI: srv.URL + "/slow-flicker-check.bin", MaxConnections: 4})
 	waitUI("flicker check task active", func() bool {
 		for _, item := range app.Svc.TasksSig.Peek() {
 			if item.State == core.StateActive {
@@ -419,5 +430,13 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 		return false
 	})
 	mustClick("Remove Task")
+	waitUI("flicker check task removed", func() bool {
+		for _, item := range app.Svc.TasksSig.Peek() {
+			if item.Spec.ID == flickerSnap.Spec.ID {
+				return false
+			}
+		}
+		return true
+	})
 	t.Log("PASS: Active download flicker check + mid-download Pause/Remove click succeeded")
 }
