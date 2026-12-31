@@ -284,160 +284,163 @@ func (a *App) saveAppearance() {
 }
 
 func (a *App) renderThemeStudioCard() {
-	rad := theme.ActiveRadiusTokens()
+	ui.Dynamic(func() {
+		_ = a.Svc.LangSig.Get()
+		rad := theme.ActiveRadiusTokens()
 
-	card.Card(func() {
-		card.Header(
-			IconPalette,
-			"Theme Studio & Visual Appearance",
-			"Switch instantly between curated Dark and Light themes, customize corner geometry, and tune live motion effects",
-			func() {
-				ui.Dynamic(func() {
-					modeLbl := "DARK MODE"
-					if a.IsLightSig.Get() {
-						modeLbl = "LIGHT MODE"
-					}
-					badge.Pill(modeLbl+" · "+a.ActiveThemeSig.Get(), badge.ToneAccent)
-				})
-			},
-		)
+		card.Card(func() {
+			card.Header(
+				IconPalette,
+				a.Svc.T("themes.card.title"),
+				a.Svc.T("themes.card.desc"),
+				func() {
+					ui.Dynamic(func() {
+						modeLbl := a.Svc.T("themes.mode.dark")
+						if a.IsLightSig.Get() {
+							modeLbl = a.Svc.T("themes.mode.light")
+						}
+						badge.Pill(modeLbl+" · "+a.ActiveThemeSig.Get(), badge.ToneAccent)
+					})
+				},
+			)
 
-		ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-			// 1. Corner Geometry & Motion Bar
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Padding(10, 12),
-				s.Align(s.Center),
-				s.Justify(s.SpaceBetween),
-				s.Radius(rad.MD),
-				s.Background(s.Palette.Background),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border),
-				s.Wrap(true),
-				s.Gap(10),
-			).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Text("Corner Style").Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-					for _, opt := range []struct {
-						Label string
-						Rad   float32
-					}{
-						{"Soft (8px)", theme.RadiusRounded},
-						{"Compact (4px)", theme.RadiusCompact},
-						{"Sharp (0px)", theme.RadiusSharp},
-					} {
-						choice := opt
-						ui.Dynamic(func() {
-							active := a.RadiusSig.Get() == choice.Rad
-							if active {
-								button.PrimarySM(choice.Label, func() { a.SetCornerGeometry(choice.Rad) })
-							} else {
-								button.SecondarySM(choice.Label, func() { a.SetCornerGeometry(choice.Rad) })
-							}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+				// 1. Corner Geometry & Motion Bar
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Padding(10, 12),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Radius(rad.MD),
+					s.Background(s.Palette.Background),
+					s.BorderWidth(1),
+					s.BorderColor(s.Palette.Border),
+					s.Wrap(true),
+					s.Gap(10),
+				).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Text(a.Svc.T("themes.corner.label")).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+						for _, opt := range []struct {
+							Label string
+							Rad   float32
+						}{
+							{a.Svc.T("themes.corner.soft"), theme.RadiusRounded},
+							{a.Svc.T("themes.corner.compact"), theme.RadiusCompact},
+							{a.Svc.T("themes.corner.sharp"), theme.RadiusSharp},
+						} {
+							choice := opt
+							ui.Dynamic(func() {
+								active := a.RadiusSig.Get() == choice.Rad
+								if active {
+									button.PrimarySM(choice.Label, func() { a.SetCornerGeometry(choice.Rad) })
+								} else {
+									button.SecondarySM(choice.Label, func() { a.SetCornerGeometry(choice.Rad) })
+								}
+							})
+						}
+					})
+
+					ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+						input.Switch(a.EffectsOnSig, a.Svc.T("themes.effects_label"), func(_ bool) { a.saveAppearance() })
+						button.SecondarySM(a.Svc.T("menu.help.replay_intro"), func() {
+							a.ReplayStartupSplash()
 						})
-					}
-				})
-
-				ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-					input.Switch(a.EffectsOnSig, "Fluid Shimmer & Glow Effects", func(_ bool) { a.saveAppearance() })
-					button.SecondarySM("Replay Launch Animation", func() {
-						a.ReplayStartupSplash()
 					})
 				})
-			})
 
-			// 2. Curated Theme Swatch Grid (2 rows x 5 columns)
-			presets := CuratedThemePresets()
-			for row := 0; row < len(presets); row += 5 {
-				end := min(row+5, len(presets))
-				slice := presets[row:end]
-				ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-					for _, pr := range slice {
-						preset := pr
-						ui.Dynamic(func() {
-							selected := a.ActiveThemeSig.Get() == preset.ID
-							rt := theme.ActiveRadiusTokens()
-							bCol := s.Palette.Border
-							bWidth := float32(1)
-							if selected {
-								bCol = s.Palette.Accent
-								bWidth = 2
-							}
-							ui.Column().Style(
-								s.Width(0),
-								s.Grow(1),
-								s.Padding(10),
-								s.Gap(8),
-								s.Radius(rt.MD),
-								s.Background(s.Palette.Background),
-								s.BorderWidth(bWidth),
-								s.BorderColor(bCol),
-								s.Cursor(s.CursorPointer),
-								s.Hover(s.BorderColor(s.Palette.Accent)),
-							).OnClick(func() {
-								a.ApplyThemePreset(preset.ID)
-								a.Svc.Toast.Push("Theme Applied", preset.Title, feedback.ToneAccent)
-							}).Children(func() {
-								// Mini preview window swatch
+				// 2. Curated Theme Swatch Grid (2 rows x 5 columns)
+				presets := CuratedThemePresets()
+				for row := 0; row < len(presets); row += 5 {
+					end := min(row+5, len(presets))
+					slice := presets[row:end]
+					ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+						for _, pr := range slice {
+							preset := pr
+							ui.Dynamic(func() {
+								selected := a.ActiveThemeSig.Get() == preset.ID
+								rt := theme.ActiveRadiusTokens()
+								bCol := s.Palette.Border
+								bWidth := float32(1)
+								if selected {
+									bCol = s.Palette.Accent
+									bWidth = 2
+								}
 								ui.Column().Style(
-									s.Width(s.Fill),
-									s.Height(44),
-									s.Padding(6),
-									s.Justify(s.SpaceBetween),
-									s.Radius(rt.SM),
-									s.Background(s.Hex(preset.BgHex)),
-									s.BorderWidth(1),
-									s.BorderColor(s.Palette.Border),
-								).Children(func() {
-									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-										ui.Box().Style(s.Width(8), s.Height(8), s.Radius(99), s.Background(s.Hex(preset.AccentHex)))
-										ui.Box().Style(s.Width(8), s.Height(8), s.Radius(99), s.Background(s.Hex(preset.SecondHex)))
-										ui.Box().Style(s.Width(0), s.Grow(1), s.Height(6), s.Radius(3), s.Background(s.Hex(preset.SurfaceHex)))
+									s.Width(0),
+									s.Grow(1),
+									s.Padding(10),
+									s.Gap(8),
+									s.Radius(rt.MD),
+									s.Background(s.Palette.Background),
+									s.BorderWidth(bWidth),
+									s.BorderColor(bCol),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.BorderColor(s.Palette.Accent)),
+								).OnClick(func() {
+									a.ApplyThemePreset(preset.ID)
+									a.Svc.Toast.Push(a.Svc.TPeek("themes.applied"), preset.Title, feedback.ToneAccent)
+								}).Children(func() {
+									// Mini preview window swatch
+									ui.Column().Style(
+										s.Width(s.Fill),
+										s.Height(44),
+										s.Padding(6),
+										s.Justify(s.SpaceBetween),
+										s.Radius(rt.SM),
+										s.Background(s.Hex(preset.BgHex)),
+										s.BorderWidth(1),
+										s.BorderColor(s.Palette.Border),
+									).Children(func() {
+										ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+											ui.Box().Style(s.Width(8), s.Height(8), s.Radius(99), s.Background(s.Hex(preset.AccentHex)))
+											ui.Box().Style(s.Width(8), s.Height(8), s.Radius(99), s.Background(s.Hex(preset.SecondHex)))
+											ui.Box().Style(s.Width(0), s.Grow(1), s.Height(6), s.Radius(3), s.Background(s.Hex(preset.SurfaceHex)))
+										})
+										ui.Box().Style(
+											s.Width(s.Percent(72)),
+											s.Height(5),
+											s.Radius(3),
+											ui.GradientFill(ui.LinearGradient{
+												From:  s.Hex(preset.AccentHex),
+												To:    s.Hex(preset.SecondHex),
+												Angle: 90,
+												Oklab: true,
+											}),
+										)
 									})
-									ui.Box().Style(
-										s.Width(s.Percent(72)),
-										s.Height(5),
-										s.Radius(3),
-										ui.GradientFill(ui.LinearGradient{
-											From:  s.Hex(preset.AccentHex),
-											To:    s.Hex(preset.SecondHex),
-											Angle: 90,
-											Oklab: true,
-										}),
-									)
-								})
 
-								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-									ui.Text(preset.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
-									if preset.IsLight {
-										ui.Icon(IconSun).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Hex("#f59e0b")))
-									} else {
-										ui.Icon(IconMoon).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
-									}
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+										ui.Text(preset.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
+										if preset.IsLight {
+											ui.Icon(IconSun).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Hex("#f59e0b")))
+										} else {
+											ui.Icon(IconMoon).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
+										}
+									})
 								})
 							})
-						})
-					}
-				})
-			}
+						}
+					})
+				}
 
-			// 3. Expandable Custom Palette Designer powered by nothing/theme
-			ui.Collapsible("Advanced Custom Palette Designer (Import / Export Hex Colors)", a.CustomPaletteOpenSig, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
-					theme.RenderEditor(a.ThemeMgr, a.ThemeEditor, theme.EditorOptions{
-						OnApply: func(spec theme.CustomSpec) {
-							pal := spec.ToPaletteTheme()
-							a.ThemeMgr.SetPalette(pal)
-							isLight := !pal.IsDark()
-							a.IsLightSig.Set(isLight)
-							name := fallbackStr(spec.Name, "Custom Theme")
-							spec.Name = name
-							cp := spec
-							a.customTheme = &cp
-							a.ActiveThemeSig.Set(name)
-							a.saveAppearance()
-							a.Svc.Toast.Push("Custom Palette Active", name, feedback.ToneSuccess)
-						},
+				// 3. Expandable Custom Palette Designer powered by nothing/theme
+				ui.Collapsible(a.Svc.T("themes.custom_designer"), a.CustomPaletteOpenSig, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
+						theme.RenderEditor(a.ThemeMgr, a.ThemeEditor, theme.EditorOptions{
+							OnApply: func(spec theme.CustomSpec) {
+								pal := spec.ToPaletteTheme()
+								a.ThemeMgr.SetPalette(pal)
+								isLight := !pal.IsDark()
+								a.IsLightSig.Set(isLight)
+								name := fallbackStr(spec.Name, a.Svc.TPeek("themes.custom_default"))
+								spec.Name = name
+								cp := spec
+								a.customTheme = &cp
+								a.ActiveThemeSig.Set(name)
+								a.saveAppearance()
+								a.Svc.Toast.Push(a.Svc.TPeek("themes.custom_active"), name, feedback.ToneSuccess)
+							},
+						})
 					})
 				})
 			})

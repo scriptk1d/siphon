@@ -26,11 +26,15 @@ func (m *integrationModule) Register(k *wb.Kernel) error {
 }
 
 func openIntegrationTab(k *wb.Kernel) {
+	title := "Theme Studio"
+	if sv, ok := wb.Use[*Services](k); ok {
+		title = sv.TabTitle(TabCaptureRule)
+	}
 	k.OpenTab(&wb.TabSpec{
 		ID:        string(TabCaptureRule),
 		Kind:      "workspace",
 		ModuleID:  "capture-rules",
-		Title:     ui.NewSignal("Theme Studio"),
+		Title:     ui.NewSignal(title),
 		AccentHex: "#38bdf8",
 		Closable:  true,
 		Render:    renderIntegrationWorkspace,

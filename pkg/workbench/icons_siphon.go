@@ -103,26 +103,26 @@ var (
 	</svg>`))
 )
 
-// fileVisualVisuals returns a purpose-matched vector icon, short badge tag, and adaptive Light/Dark accent color for a task.
+// fileVisualForTask returns a purpose-matched vector icon, i18n kind key, and adaptive Light/Dark accent color for a task.
 func fileVisualForTask(t core.TaskStatusSnapshot) (*ui.SVG, string, s.Color) {
 	switch t.Spec.Protocol {
 	case core.ProtocolBitTorrent:
-		return IconMagnet, "SWARM", s.LightDark(s.Hex("#059669"), s.Hex("#34d399"))
+		return IconMagnet, "kind.swarm", s.LightDark(s.Hex("#059669"), s.Hex("#34d399"))
 	case core.ProtocolSiteMirror:
-		return IconFileArchiveBox, "MIRROR", s.LightDark(s.Hex("#d97706"), s.Hex("#fbbf24"))
+		return IconFileArchiveBox, "kind.mirror", s.LightDark(s.Hex("#d97706"), s.Hex("#fbbf24"))
 	case core.ProtocolStreamMux:
-		return IconFileStream, "MEDIA", s.LightDark(s.Hex("#e11d48"), s.Hex("#fb7185"))
+		return IconFileStream, "kind.media", s.LightDark(s.Hex("#e11d48"), s.Hex("#fb7185"))
 	}
 
 	ext := strings.ToLower(filepath.Ext(t.ResolvedName))
 	switch ext {
 	case ".iso", ".img", ".dmg", ".qcow2":
-		return IconFileDisc, "IMAGE", s.LightDark(s.Hex("#0284c7"), s.Hex("#38bdf8"))
+		return IconFileDisc, "kind.image", s.LightDark(s.Hex("#0284c7"), s.Hex("#38bdf8"))
 	case ".zip", ".zst", ".gz", ".xz", ".tar", ".7z", ".rar", ".deb", ".rpm":
-		return IconFileArchiveBox, "PACKAGE", s.LightDark(s.Hex("#7c3aed"), s.Hex("#a78bfa"))
+		return IconFileArchiveBox, "kind.package", s.LightDark(s.Hex("#7c3aed"), s.Hex("#a78bfa"))
 	case ".mp4", ".mkv", ".ts", ".webm", ".mov", ".mp3", ".flac":
-		return IconFileStream, "VIDEO", s.LightDark(s.Hex("#e11d48"), s.Hex("#fb7185"))
+		return IconFileStream, "kind.video", s.LightDark(s.Hex("#e11d48"), s.Hex("#fb7185"))
 	default:
-		return IconDropTarget, "DIRECT", s.LightDark(s.Hex("#0891b2"), s.Hex("#22d3ee"))
+		return IconDropTarget, "kind.direct", s.LightDark(s.Hex("#0891b2"), s.Hex("#22d3ee"))
 	}
 }

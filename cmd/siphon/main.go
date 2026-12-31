@@ -312,7 +312,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 		if tr, tErr := desktop.NewTray(desktop.TrayOptions{
 			ID:      appicon.AppReverseID,
 			Icon:    appicon.PNG32(),
-			ToolTip: "Siphon — Download Workbench",
+			ToolTip: i18n.T(lang, "tray.tooltip"),
 			Menu:    trayMenu,
 		}); tErr == nil && tr != nil {
 			tray = tr

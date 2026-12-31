@@ -119,6 +119,21 @@ func SupportedLanguages() []LangInfo {
 	return out
 }
 
+// Catalog returns a shallow copy of the translation map for lang.
+func Catalog(lang string) map[string]string {
+	ensureLoaded()
+	norm := NormalizeLang(lang)
+	b, ok := catalog[norm]
+	if !ok {
+		b = catalog[LangEN]
+	}
+	out := make(map[string]string, len(b.Strings))
+	for k, v := range b.Strings {
+		out[k] = v
+	}
+	return out
+}
+
 // NativeName returns the localized display name for code (e.g. "English", etc.).
 func NativeName(code string) string {
 	ensureLoaded()

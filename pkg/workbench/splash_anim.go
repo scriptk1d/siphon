@@ -185,7 +185,7 @@ func (a *App) renderStartupSplashOverlay() {
 					s.LetterSpacing(3.5),
 					s.TextColor(titleCol),
 				)
-				ui.Text("Multi-Stream Transfers · Magnet Swarms · Offline Site Archives").Style(
+				ui.Text(a.Svc.T("splash.tagline")).Style(
 					s.FontSize(11.5),
 					s.TextColor(subCol),
 				)
@@ -216,7 +216,7 @@ func (a *App) renderStartupSplashOverlay() {
 				}, 3)
 			})
 
-			ui.Text("Click anywhere to enter immediately").Style(
+			ui.Text(a.Svc.T("splash.skip")).Style(
 				s.FontSize(10),
 				s.TextColor(subCol.Alpha(0.75)),
 			)

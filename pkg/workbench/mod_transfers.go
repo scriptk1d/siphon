@@ -37,6 +37,7 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 	k.RegisterPanel(wb.PanelSpec{
 		ID:            "panel.categories",
 		ModuleID:      m.ID(),
+		TitleKey:      "panel.categories",
 		FallbackTitle: "Task Queue",
 		Slot:          wb.SlotLeft,
 		DefaultOpen:   true,
@@ -47,20 +48,21 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 				return
 			}
 			cats := []struct {
-				Key   string
-				Label string
-				Icon  *ui.SVG
+				Key      string
+				LabelKey string
+				Icon     *ui.SVG
 			}{
-				{"all", "All Tasks", icons.Download},
-				{"active", "Downloading", icons.Bolt},
-				{"paused", "Waiting & Paused", IconPause},
-				{"completed", "Completed", icons.Check},
-				{"torrents", "Torrents & Magnets", IconMagnet},
-				{"mirrors", "Offline Websites", icons.Globe},
+				{"all", "transfers.cat.all", icons.Download},
+				{"active", "transfers.cat.active", icons.Bolt},
+				{"paused", "transfers.cat.paused", IconPause},
+				{"completed", "transfers.cat.completed", icons.Check},
+				{"torrents", "transfers.cat.torrents", IconMagnet},
+				{"mirrors", "transfers.cat.mirrors", icons.Globe},
 			}
 
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
 				ui.Dynamic(func() {
+					_ = sv.LangSig.Get()
 					tasks := sv.TasksSig.Get()
 					counts := countAllCategories(tasks)
 					curFlt := filterSig.Get()
@@ -96,7 +98,7 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 							}).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 									ui.Icon(cat.Icon).Style(s.Width(14), s.Height(14), s.Shrink(0), s.TextColor(fg))
-									ui.Text(cat.Label).Style(s.FontSize(11.5), s.FontWeight(fw), s.TextColor(fg))
+									ui.Text(sv.T(cat.LabelKey)).Style(s.FontSize(11.5), s.FontWeight(fw), s.TextColor(fg))
 								})
 								if cnt > 0 {
 									ui.Box().Style(
@@ -116,6 +118,7 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 
 				// Live Speed Monitor Card with Smooth OKLab Area Sparkline
 				ui.Dynamic(func() {
+					_ = sv.LangSig.Get()
 					_ = sv.TasksSig.Get()
 					wave := sv.SpeedWaveSig.Get()
 					rt := theme.ActiveRadiusTokens()
@@ -149,9 +152,9 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 						s.BorderColor(s.Palette.Border),
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text("LIVE SPEED").Style(s.Font("monospace"), s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+							ui.Text(sv.T("transfers.kpi.live_speed")).Style(s.Font("monospace"), s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 							lim := sv.Mgr.Limiter().LimitBPS()
-							limTxt := "No Limit"
+							limTxt := sv.T("transfers.kpi.no_limit")
 							if lim > 0 {
 								limTxt = transfer.FormatRate(lim)
 							}
@@ -172,7 +175,7 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 							StrokeWidth: 1.8,
 						})
 
-						ui.Text(fmt.Sprintf("%d active · %d finished", act, comp)).
+						ui.Text(sv.T("transfers.kpi.summary", act, comp)).
 							Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 					})
 				})
@@ -184,6 +187,7 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 	k.RegisterPanel(wb.PanelSpec{
 		ID:            "panel.segments",
 		ModuleID:      m.ID(),
+		TitleKey:      "panel.segments",
 		FallbackTitle: "Segment & Connection Inspector",
 		Slot:          wb.SlotBottom,
 		DefaultOpen:   true,
@@ -207,11 +211,15 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 }
 
 func openTransfersTab(k *wb.Kernel) {
+	title := "Transfers"
+	if sv, ok := wb.Use[*Services](k); ok {
+		title = sv.TabTitle(TabTransfers)
+	}
 	k.OpenTab(&wb.TabSpec{
 		ID:        string(TabTransfers),
 		Kind:      "workspace",
 		ModuleID:  "transfers",
-		Title:     ui.NewSignal("Transfers"),
+		Title:     ui.NewSignal(title),
 		AccentHex: "#38bdf8",
 		Closable:  false,
 		Render:    renderTransfersWorkspace,
@@ -243,11 +251,12 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 		).Children(func() {
 			ui.Box().Style(s.Width(310)).Children(func() {
 				input.Search(searchSig, input.SearchOptions{
-					Placeholder: func() string { return "Search tasks by file name or domain..." },
+					Placeholder: func() string { return sv.T("transfers.search_placeholder") },
 					Height:      32,
 				})
 			})
 			ui.Dynamic(func() {
+				_ = sv.LangSig.Get()
 				tasks := sv.TasksSig.Get()
 				resumable, pausable, finished := 0, 0, 0
 				for _, t := range tasks {
@@ -262,11 +271,11 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 				}
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					button.Render(button.Options{
-						Label:          "Resume All",
+						Label:          sv.T("transfers.action.resume_all"),
 						Variant:        button.VariantSecondary,
 						Size:           button.SizeSM,
 						Disabled:       resumable == 0,
-						DisabledReason: "No paused, failed, or canceled tasks to resume",
+						DisabledReason: sv.T("transfers.disabled.no_resumable"),
 						OnClick: func() {
 							sv.RunTaskAction(func() {
 								for _, t := range sv.Mgr.List() {
@@ -276,11 +285,11 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 						},
 					})
 					button.Render(button.Options{
-						Label:          "Pause All",
+						Label:          sv.T("transfers.action.pause_all"),
 						Variant:        button.VariantSecondary,
 						Size:           button.SizeSM,
 						Disabled:       pausable == 0,
-						DisabledReason: "No active downloads to pause",
+						DisabledReason: sv.T("transfers.disabled.no_pausable"),
 						OnClick: func() {
 							sv.RunTaskAction(func() {
 								for _, t := range sv.Mgr.List() {
@@ -290,18 +299,18 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 						},
 					})
 					button.Render(button.Options{
-						Label:          "Clear Finished",
+						Label:          sv.T("transfers.action.clear_finished"),
 						Variant:        button.VariantSecondary,
 						Size:           button.SizeSM,
 						Disabled:       finished == 0,
-						DisabledReason: "No completed tasks to clear",
+						DisabledReason: sv.T("transfers.disabled.no_finished"),
 						OnClick: func() {
 							finCount := finished
 							sv.RequestConfirm(
-								"Clear Finished Tasks",
-								"Remove all completed downloads from the queue history?",
-								fmt.Sprintf("%d completed task(s) will be removed from history. Downloaded files on disk remain untouched.", finCount),
-								"Clear History",
+								sv.TPeek("transfers.confirm.clear_title"),
+								sv.TPeek("transfers.confirm.clear_msg"),
+								sv.TPeek("transfers.confirm.clear_impact", finCount),
+								sv.TPeek("transfers.confirm.clear_btn"),
 								dialog.SeverityWarning,
 								func() {
 									sv.Mgr.ClearCompleted()
@@ -324,6 +333,7 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 			s.Overflow(s.Scroll),
 		).Children(func() {
 			ui.Dynamic(func() {
+				_ = sv.LangSig.Get()
 				tasks := sv.TasksSig.Get()
 				flt := filterSig.Get()
 				q := strings.ToLower(strings.TrimSpace(searchSig.Get()))
@@ -345,9 +355,9 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 					card.Card(func() {
 						feedback.EmptyState(
 							icons.Download,
-							"Your transfer queue is clear",
-							"Click + Add Task, drop links into Quick Drop Zone, or capture downloads automatically from your browser.",
-							func() { button.Primary("+ Add Download Task", func() { sv.NewDialogOpen.Set(true) }) },
+							sv.T("transfers.empty.queue_title"),
+							sv.T("transfers.empty.queue_subtitle"),
+							func() { button.Primary(sv.T("transfers.empty.add_btn"), func() { sv.NewDialogOpen.Set(true) }) },
 						)
 					})
 				}
@@ -394,40 +404,41 @@ func matchesCategoryFilter(t core.TaskStatusSnapshot, flt string) bool {
 	}
 }
 
-func statusBadgeFor(st core.TaskState) (string, badge.Tone) {
+func statusBadgeFor(sv *Services, st core.TaskState) (string, badge.Tone) {
 	switch st {
 	case core.StateActive:
-		return "DOWNLOADING", badge.ToneAccent
+		return sv.T("transfers.status.downloading"), badge.ToneAccent
 	case core.StateProbing:
-		return "CONNECTING", badge.ToneAccent
+		return sv.T("transfers.status.connecting"), badge.ToneAccent
 	case core.StateVerifying:
-		return "VERIFYING", badge.ToneAccent
+		return sv.T("transfers.status.verifying"), badge.ToneAccent
 	case core.StateCompleted:
-		return "COMPLETED", badge.ToneSuccess
+		return sv.T("transfers.status.completed"), badge.ToneSuccess
 	case core.StatePaused:
-		return "PAUSED", badge.ToneWarning
+		return sv.T("transfers.status.paused"), badge.ToneWarning
 	case core.StateFailed:
-		return "FAILED", badge.ToneDanger
+		return sv.T("transfers.status.failed"), badge.ToneDanger
 	case core.StateCanceled:
-		return "STOPPED", badge.ToneNeutral
+		return sv.T("transfers.status.stopped"), badge.ToneNeutral
 	default:
-		return "WAITING", badge.ToneNeutral
+		return sv.T("transfers.status.waiting"), badge.ToneNeutral
 	}
 }
 
-func hostLabelForURI(raw string) string {
+func hostLabelForURI(sv *Services, raw string) string {
 	if strings.HasPrefix(strings.ToLower(raw), "magnet:") {
-		return "BitTorrent Swarm"
+		return sv.T("transfers.host.swarm")
 	}
 	if u, err := url.Parse(raw); err == nil && u.Host != "" {
 		return u.Hostname()
 	}
-	return "Direct Source"
+	return sv.T("transfers.host.direct")
 }
 
 func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected bool) {
 	rad := theme.ActiveRadiusTokens()
-	fileIcon, kindTag, kindAccent := fileVisualForTask(t)
+	fileIcon, kindKey, kindAccent := fileVisualForTask(t)
+	kindTag := sv.T(kindKey)
 
 	borderCol := s.Palette.Border
 	cardBg := s.Palette.Surface
@@ -450,13 +461,13 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 	var etaText string
 	if isActive && t.SpeedBPS > 0 && t.BytesTotal > t.BytesDone {
 		sec := max(int64(1), (t.BytesTotal-t.BytesDone+t.SpeedBPS-1)/t.SpeedBPS)
-		etaText = transfer.FormatETA(sec) + " left"
+		etaText = sv.T("transfers.eta_left", transfer.FormatETA(sec))
 	} else if t.State == core.StateCompleted {
-		etaText = fallbackStr(t.Detail, "Saved to disk")
+		etaText = fallbackStr(t.Detail, sv.T("transfers.saved_to_disk"))
 	} else if t.ErrorMsg != "" {
 		etaText = t.ErrorMsg
 	} else {
-		etaText = fallbackStr(t.Detail, "Ready")
+		etaText = fallbackStr(t.Detail, sv.T("transfers.ready"))
 	}
 
 	ui.Column().Style(
@@ -500,11 +511,11 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 							s.TextColor(s.Palette.Text),
 							s.SingleLine(true),
 						)
-						lbl, tone := statusBadgeFor(t.State)
+						lbl, tone := statusBadgeFor(sv, t.State)
 						badge.Status(lbl, tone)
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Text(kindTag+" · "+hostLabelForURI(t.Spec.URI)).Style(
+						ui.Text(kindTag+" · "+hostLabelForURI(sv, t.Spec.URI)).Style(
 							s.FontSize(11),
 							s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true),
@@ -528,7 +539,7 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 							s.FontWeight(s.Bold),
 							s.TextColor(s.LightDark(s.Hex("#059669"), s.Hex("#34d399"))),
 						)
-						ui.Text(fmt.Sprintf("%d streams", max(1, t.ActiveWorkers))).Style(
+						ui.Text(sv.T("transfers.streams", max(1, t.ActiveWorkers))).Style(
 							s.Font("monospace"),
 							s.FontSize(10),
 							s.TextColor(s.Palette.TextMuted),
@@ -555,22 +566,22 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 						})
 					}
 					if isActive {
-						cardIconActionBtn("Pause Task", IconPause, s.Palette.Text, rad.SM, func() {
+						cardIconActionBtn(sv.TPeek("transfers.tooltip.pause"), IconPause, s.Palette.Text, rad.SM, func() {
 							sv.RunTaskAction(func() { sv.Mgr.Pause(taskID) })
 						})
 					} else if t.State == core.StatePaused || t.State == core.StateFailed || t.State == core.StateCanceled {
-						cardIconActionBtn("Resume Task", IconPlay, s.Palette.Accent, rad.SM, func() {
+						cardIconActionBtn(sv.TPeek("transfers.tooltip.resume"), IconPlay, s.Palette.Accent, rad.SM, func() {
 							sv.RunTaskAction(func() { sv.Mgr.Resume(taskID) })
 						})
 					}
 					taskName := fallbackStr(t.ResolvedName, t.Spec.URI)
 					if t.State != core.StateCompleted && t.State != core.StateCanceled {
-						cardIconActionBtn("Cancel Task", IconStop, s.LightDark(s.Hex("#dc2626"), s.Hex("#fb7185")), rad.SM, func() {
+						cardIconActionBtn(sv.TPeek("transfers.tooltip.cancel"), IconStop, s.LightDark(s.Hex("#dc2626"), s.Hex("#fb7185")), rad.SM, func() {
 							sv.RequestConfirm(
-								"Cancel Download",
-								fmt.Sprintf("Stop transferring %q?", taskName),
-								"Active connections will be closed. You can resume this task later from the queue.",
-								"Cancel Download",
+								sv.TPeek("transfers.confirm.cancel_title"),
+								sv.TPeek("transfers.confirm.cancel_msg", taskName),
+								sv.TPeek("transfers.confirm.cancel_impact"),
+								sv.TPeek("transfers.confirm.cancel_btn"),
 								dialog.SeverityDanger,
 								func() {
 									sv.RunTaskAction(func() { sv.Mgr.Cancel(taskID) })
@@ -578,12 +589,12 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 							)
 						})
 					}
-					cardIconActionBtn("Remove Task", icons.Trash, s.Palette.TextMuted, rad.SM, func() {
+					cardIconActionBtn(sv.TPeek("transfers.tooltip.remove"), icons.Trash, s.Palette.TextMuted, rad.SM, func() {
 						sv.RequestConfirm(
-							"Remove Task From Queue",
-							fmt.Sprintf("Remove %q from the transfer list?", taskName),
-							"This removes the task entry from Siphon. Downloaded files on disk are kept.",
-							"Confirm Remove",
+							sv.TPeek("transfers.confirm.remove_title"),
+							sv.TPeek("transfers.confirm.remove_msg", taskName),
+							sv.TPeek("transfers.confirm.remove_impact"),
+							sv.TPeek("transfers.confirm.remove_btn"),
 							dialog.SeverityDanger,
 							func() {
 								sv.RunTaskAction(func() { sv.Mgr.Remove(taskID, false) })
@@ -645,7 +656,7 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 
 				pctLabel := fmt.Sprintf("%.1f%%", pct)
 				if t.StealCount > 0 {
-					pctLabel = fmt.Sprintf("%d dynamic splits · %.1f%%", t.StealCount, pct)
+					pctLabel = sv.T("transfers.dynamic_splits", t.StealCount, pct)
 				}
 				ui.Text(pctLabel).Style(s.Font("monospace"), s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 			})
@@ -677,11 +688,12 @@ func renderLiveSegmentMatrix(k *wb.Kernel) {
 		return
 	}
 	ui.Dynamic(func() {
+		_ = sv.LangSig.Get()
 		_ = sv.TasksSig.Get()
 		selID := sv.SelectedTaskSig.Get()
 		snap, found := sv.Mgr.Get(selID)
 		if !found {
-			ui.Text("Select any download card above to inspect its live 64-cell connection heatmap and destination path.").
+			ui.Text(sv.T("inspector.select_hint")).
 				Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 			return
 		}
@@ -697,7 +709,7 @@ func renderLiveSegmentMatrix(k *wb.Kernel) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text(fmt.Sprintf("%s  ->  %s", snap.ResolvedName, snap.DestPath)).
 					Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
-				ui.Text(fmt.Sprintf("Active Streams: %d · Work-Stealing Splits: %d", snap.ActiveWorkers, snap.StealCount)).
+				ui.Text(sv.T("inspector.streams_splits", snap.ActiveWorkers, snap.StealCount)).
 					Style(s.Font("monospace"), s.FontSize(10.5), s.TextColor(s.Palette.Accent))
 			})
 
@@ -739,13 +751,13 @@ func renderLiveSegmentMatrix(k *wb.Kernel) {
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
-					legendDot("#10b981", "Verified on Disk", cellR)
-					legendDot("#38bdf8", "Split & Accelerated", cellR)
-					legendDot("#0284c7", "Active Stream", cellR)
+					legendDot("#10b981", sv.T("inspector.legend.verified"), cellR)
+					legendDot("#38bdf8", sv.T("inspector.legend.split"), cellR)
+					legendDot("#0284c7", sv.T("inspector.legend.active"), cellR)
 					if isLight {
-						legendDot("#dce4f0", "Queued Range", cellR)
+						legendDot("#dce4f0", sv.T("inspector.legend.queued"), cellR)
 					} else {
-						legendDot("#17263f", "Queued Range", cellR)
+						legendDot("#17263f", sv.T("inspector.legend.queued"), cellR)
 					}
 				})
 

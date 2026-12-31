@@ -78,7 +78,7 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 
 	applySaveDir := func(dir string) {
 		if err := sv.Mgr.SetDefaultSaveDir(dir); err != nil {
-			sv.Toast.Push("Invalid Folder", err.Error(), feedback.ToneDanger)
+			sv.Toast.Push(sv.TPeek("settings.downloads.invalid_folder"), err.Error(), feedback.ToneDanger)
 			return
 		}
 		clean := sv.Mgr.DefaultSaveDir()
@@ -91,7 +91,7 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 			sv.MirrorSaveDirSig.Set(clean)
 		}
 		savePrefs()
-		sv.Toast.Push("Download Folder Updated", clean, feedback.ToneSuccess)
+		sv.Toast.Push(sv.TPeek("settings.downloads.folder_updated"), clean, feedback.ToneSuccess)
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(14), s.Overflow(s.Scroll)).Children(func() {
@@ -278,21 +278,21 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 							button.SecondarySM(sv.T("settings.capture.export_ext"), func() {
 								dir, err := bridge.ExportBrowserExtension("")
 								if err != nil {
-									sv.Toast.Push("Export Error", err.Error(), feedback.ToneDanger)
+									sv.Toast.Push(sv.TPeek("settings.capture.export_error"), err.Error(), feedback.ToneDanger)
 									return
 								}
-								exportedExtSig.Set("Extension exported to: " + dir)
+								exportedExtSig.Set(sv.TPeek("settings.capture.exported_to", dir))
 								sv.Toast.Push(sv.TPeek("settings.capture.ext_exported"), dir, feedback.ToneSuccess)
 							})
 							button.PrimarySM(sv.T("settings.capture.register_host"), func() {
 								extID := strings.TrimSpace(sv.ChromiumExtIDSig.Peek())
 								paths, err := bridge.WriteNativeHostManifestsWithExtID("", "", extID)
 								if err != nil || len(paths) == 0 {
-									sv.Toast.Push("Registration Error", "Could not write browser host manifests", feedback.ToneDanger)
+									sv.Toast.Push(sv.TPeek("settings.capture.reg_error"), sv.TPeek("settings.capture.reg_failed_msg"), feedback.ToneDanger)
 									return
 								}
-								installedPathsSig.Set(fmt.Sprintf("Registered %d browser host manifest(s): %s", len(paths), paths[0]))
-								sv.Toast.Push(sv.TPeek("settings.capture.host_registered"), fmt.Sprintf("Registered %d browser profile path(s)", len(paths)), feedback.ToneSuccess)
+								installedPathsSig.Set(sv.TPeek("settings.capture.reg_summary", len(paths), paths[0]))
+								sv.Toast.Push(sv.TPeek("settings.capture.host_registered"), sv.TPeek("settings.capture.reg_toast_msg", len(paths)), feedback.ToneSuccess)
 							})
 						})
 					})
@@ -328,24 +328,24 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 						})
 						input.Switch(a.LaunchAtLoginSig, sv.T("settings.tray.launch_login"), func(on bool) {
 							if err := a.SetLaunchAtLogin(on); err != nil {
-								sv.Toast.Push("Startup Error", err.Error(), feedback.ToneDanger)
+								sv.Toast.Push(sv.TPeek("settings.tray.startup_error"), err.Error(), feedback.ToneDanger)
 								return
 							}
 							if on {
-								sv.Toast.Push("Launch at Login Enabled", "Siphon will start automatically on sign-in", feedback.ToneSuccess)
+								sv.Toast.Push(sv.TPeek("settings.tray.login_enabled_title"), sv.TPeek("settings.tray.login_enabled_msg"), feedback.ToneSuccess)
 							} else {
-								sv.Toast.Push("Launch at Login Disabled", "Removed Siphon from login startup", feedback.ToneNeutral)
+								sv.Toast.Push(sv.TPeek("settings.tray.login_disabled_title"), sv.TPeek("settings.tray.login_disabled_msg"), feedback.ToneNeutral)
 							}
 						})
 						input.Switch(a.StartSilentSig, sv.T("settings.tray.start_silent"), func(on bool) {
 							if err := a.SetStartSilent(on); err != nil {
-								sv.Toast.Push("Startup Error", err.Error(), feedback.ToneDanger)
+								sv.Toast.Push(sv.TPeek("settings.tray.startup_error"), err.Error(), feedback.ToneDanger)
 								return
 							}
 							if on {
-								sv.Toast.Push("Silent Startup Enabled", "Siphon will launch quietly into the system tray", feedback.ToneAccent)
+								sv.Toast.Push(sv.TPeek("settings.tray.silent_enabled_title"), sv.TPeek("settings.tray.silent_enabled_msg"), feedback.ToneAccent)
 							} else {
-								sv.Toast.Push("Silent Startup Disabled", "Siphon will open its main window on launch", feedback.ToneNeutral)
+								sv.Toast.Push(sv.TPeek("settings.tray.silent_disabled_title"), sv.TPeek("settings.tray.silent_disabled_msg"), feedback.ToneNeutral)
 							}
 						})
 					})
@@ -357,13 +357,13 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 				card.Header(
 					icons.Globe,
 					sv.T("settings.proxy.mode_label"),
-					"Route HTTP, HTTPS, streaming, site mirror, and tracker requests via system or custom HTTP/SOCKS5 proxy",
+					sv.T("settings.proxy.desc"),
 					nil,
 				)
 				applyProxy := func(mode string) {
 					if sv.Vault != nil {
 						if err := sv.Vault.SetProxy(mode, sv.ProxyURLSig.Peek()); err != nil {
-							sv.Toast.Push("Invalid Proxy", err.Error(), feedback.ToneDanger)
+							sv.Toast.Push(sv.TPeek("settings.proxy.invalid"), err.Error(), feedback.ToneDanger)
 							return
 						}
 					}
@@ -529,7 +529,7 @@ func (sv *Services) PickTorrentFiles(title string, multiple bool, onPick func([]
 			DefaultPath: defaultPath,
 			Multiple:    multiple,
 			Filters: []desktop.FileFilter{
-				{Name: "Torrent Files", Extensions: []string{"torrent"}},
+				{Name: sv.TPeek("picker.filter.torrent"), Extensions: []string{"torrent"}},
 			},
 		})
 		if err != nil || len(paths) == 0 {

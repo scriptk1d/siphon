@@ -56,10 +56,10 @@ func (sv *Services) ComputeTaskSHA256Async(taskID string) {
 			}
 			sv.RefreshTasks()
 			if err != nil {
-				sv.Toast.Push("SHA-256 Error", err.Error(), feedback.ToneDanger)
+				sv.Toast.Push(sv.TPeek("inspector.sha256_error"), err.Error(), feedback.ToneDanger)
 				return
 			}
-			sv.Toast.Push("SHA-256 Computed", sum, feedback.ToneSuccess)
+			sv.Toast.Push(sv.TPeek("inspector.sha256_computed"), sum, feedback.ToneSuccess)
 		})
 	}()
 }
@@ -77,6 +77,7 @@ func (sv *Services) PickURLListFile(title string, onLoad func(string)) {
 	if sv.Mgr != nil {
 		defaultPath = sv.Mgr.DefaultSaveDir()
 	}
+	filterName := sv.TPeek("picker.filter.urllist")
 	sv.dialogActive.Add(1)
 	go func() {
 		defer sv.dialogActive.Add(-1)
@@ -85,7 +86,7 @@ func (sv *Services) PickURLListFile(title string, onLoad func(string)) {
 			Title:       title,
 			DefaultPath: defaultPath,
 			Filters: []desktop.FileFilter{
-				{Name: "URL List (.txt)", Extensions: []string{"txt", "urls", "lst"}},
+				{Name: filterName, Extensions: []string{"txt", "urls", "lst"}},
 			},
 		})
 		if err != nil || len(paths) == 0 {
@@ -94,14 +95,14 @@ func (sv *Services) PickURLListFile(title string, onLoad func(string)) {
 		const maxURLListBytes = 2 * 1024 * 1024
 		if st, sErr := os.Stat(paths[0]); sErr == nil && st.Size() > maxURLListBytes {
 			sv.EnqueueUI(func() {
-				sv.Toast.Push("Import Error", "URL list file exceeds 2 MiB limit", feedback.ToneDanger)
+				sv.Toast.Push(sv.TPeek("picker.import_error"), sv.TPeek("picker.import_too_large"), feedback.ToneDanger)
 			})
 			return
 		}
 		raw, rErr := os.ReadFile(paths[0])
 		if rErr != nil {
 			sv.EnqueueUI(func() {
-				sv.Toast.Push("Import Error", rErr.Error(), feedback.ToneDanger)
+				sv.Toast.Push(sv.TPeek("picker.import_error"), rErr.Error(), feedback.ToneDanger)
 			})
 			return
 		}

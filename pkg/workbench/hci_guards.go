@@ -51,14 +51,14 @@ func (sv *Services) RequestConfirm(title, message, impact, confirmLabel string, 
 		return
 	}
 	if confirmLabel == "" {
-		confirmLabel = "Confirm"
+		confirmLabel = sv.TPeek("modal.confirm.default_confirm")
 	}
 	sv.Confirm.Title.Set(title)
 	sv.Confirm.Message.Set(message)
 	sv.Confirm.Impact.Set(impact)
 	sv.Confirm.Severity.Set(sev)
 	sv.Confirm.ConfirmLabel.Set(confirmLabel)
-	sv.Confirm.CancelLabel.Set("Cancel")
+	sv.Confirm.CancelLabel.Set(sv.TPeek("modal.add.cancel"))
 	sv.Confirm.onConfirm = onConfirm
 	sv.Confirm.Open.Set(true)
 }
@@ -108,10 +108,10 @@ func (a *App) RequestCloseWithGuard() bool {
 		return true
 	}
 	a.Svc.RequestConfirm(
-		"Active Transfers In Progress",
-		"Closing Siphon now will interrupt active downloads.",
-		fmt.Sprintf("%d active transfer(s) will be stopped. You can minimize to the system tray or wait until they finish.", act),
-		"Quit & Stop Transfers",
+		a.Svc.TPeek("modal.quit.title"),
+		a.Svc.TPeek("modal.quit.msg"),
+		a.Svc.TPeek("modal.quit.impact", act),
+		a.Svc.TPeek("modal.quit.confirm"),
 		dialog.SeverityWarning,
 		func() {
 			a.forceQuitNow()
@@ -136,14 +136,15 @@ func (a *App) renderRecentNotificationsPill() {
 	}
 	ui.Dynamic(func() {
 		_ = a.Svc.Toast.Items.Get()
+		_ = a.Svc.LangSig.Get()
 		recent := a.Svc.Toast.Recent()
 		if len(recent) == 0 {
 			return
 		}
 		rt := theme.ActiveRadiusTokens()
 		ui.ButtonBase().
-			Label("Recent Notifications").
-			Tooltip(fmt.Sprintf("View %d recent alert(s) and notification history", len(recent))).
+			Label(a.Svc.T("modal.notifications.title")).
+			Tooltip(a.Svc.T("modal.notifications.tooltip", len(recent))).
 			Style(
 				s.Height(24),
 				s.MinWidth(24),
@@ -176,76 +177,92 @@ func (a *App) renderRecentNotificationsModal() {
 	if a == nil || a.Svc == nil || a.Svc.RecentNotifOpen == nil {
 		return
 	}
-	dialog.Render(dialog.Config{
-		Open:     a.Svc.RecentNotifOpen,
-		Title:    "Recent Notifications",
-		Subtitle: "Sticky alerts and recent actionable notifications preserved so errors are never missed",
-		Width:    520,
-		Body: func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.MaxHeight(320), s.Overflow(s.Scroll)).Children(func() {
-				ui.Dynamic(func() {
-					_ = a.Svc.Toast.Items.Get()
-					recent := a.Svc.Toast.Recent()
-					if len(recent) == 0 {
-						ui.Text("No archived notifications yet.").Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
-						return
-					}
-					for i := len(recent) - 1; i >= 0; i-- {
-						item := recent[i]
-						tone := badge.ToneNeutral
-						toneLabel := "INFO"
-						switch item.Tone {
-						case feedback.ToneDanger:
-							tone = badge.ToneDanger
-							toneLabel = "ERROR"
-						case feedback.ToneWarning:
-							tone = badge.ToneWarning
-							toneLabel = "WARN"
-						case feedback.ToneSuccess:
-							tone = badge.ToneSuccess
-							toneLabel = "OK"
-						case feedback.ToneAccent:
-							tone = badge.ToneAccent
-							toneLabel = "NOTICE"
+	ui.Dynamic(func() {
+		if !a.Svc.RecentNotifOpen.Get() {
+			return
+		}
+		_ = a.Svc.LangSig.Get()
+		dialog.Render(dialog.Config{
+			Open:     a.Svc.RecentNotifOpen,
+			Title:    a.Svc.T("modal.notifications.title"),
+			Subtitle: a.Svc.T("modal.notifications.subtitle"),
+			Width:    520,
+			Body: func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.MaxHeight(320), s.Overflow(s.Scroll)).Children(func() {
+					ui.Dynamic(func() {
+						_ = a.Svc.Toast.Items.Get()
+						recent := a.Svc.Toast.Recent()
+						if len(recent) == 0 {
+							ui.Text(a.Svc.T("modal.notifications.empty")).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+							return
 						}
-						ui.Row().Style(
-							s.Width(s.Fill),
-							s.Padding(8, 10),
-							s.Align(s.Center),
-							s.Justify(s.SpaceBetween),
-							s.Gap(10),
-							s.Background(s.Palette.Background),
-							s.BorderWidth(1),
-							s.BorderColor(s.Palette.Border),
-						).Children(func() {
-							ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
-								ui.Text(item.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-								if strings.TrimSpace(item.Message) != "" {
-									ui.Text(item.Message).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
-								}
+						for i := len(recent) - 1; i >= 0; i-- {
+							item := recent[i]
+							tone := badge.ToneNeutral
+							toneLabel := a.Svc.T("modal.notifications.level.info")
+							switch item.Tone {
+							case feedback.ToneDanger:
+								tone = badge.ToneDanger
+								toneLabel = a.Svc.T("modal.notifications.level.error")
+							case feedback.ToneWarning:
+								tone = badge.ToneWarning
+								toneLabel = a.Svc.T("modal.notifications.level.warn")
+							case feedback.ToneSuccess:
+								tone = badge.ToneSuccess
+								toneLabel = a.Svc.T("modal.notifications.level.ok")
+							case feedback.ToneAccent:
+								tone = badge.ToneAccent
+								toneLabel = a.Svc.T("modal.notifications.level.notice")
+							}
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Padding(8, 10),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.Gap(10),
+								s.Background(s.Palette.Background),
+								s.BorderWidth(1),
+								s.BorderColor(s.Palette.Border),
+							).Children(func() {
+								ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
+									ui.Text(item.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+									if strings.TrimSpace(item.Message) != "" {
+										ui.Text(item.Message).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
+									}
+								})
+								badge.Status(toneLabel, tone)
 							})
-							badge.Status(toneLabel, tone)
-						})
-					}
+						}
+					})
 				})
-			})
-		},
-		Footer: func() {
-			button.Primary("Close", func() { a.Svc.RecentNotifOpen.Set(false) })
-		},
+			},
+			Footer: func() {
+				button.Primary(a.Svc.T("modal.notifications.close"), func() { a.Svc.RecentNotifOpen.Set(false) })
+			},
+		})
 	})
 }
 
 // validateSHA256Input returns a user-facing inline validation error if raw is non-empty and not a 64-char hex digest.
 func validateSHA256Input(raw string) string {
+	return validateSHA256InputLocalized(nil, raw)
+}
+
+func validateSHA256InputLocalized(sv *Services, raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
 	if len(trimmed) != 64 {
+		if sv != nil {
+			return sv.T("modal.add.sha256_err_len", len(trimmed))
+		}
 		return fmt.Sprintf("Expected 64 hex characters (got %d)", len(trimmed))
 	}
 	if _, err := hex.DecodeString(trimmed); err != nil {
+		if sv != nil {
+			return sv.T("modal.add.sha256_err_hex")
+		}
 		return "SHA-256 digest must contain only hexadecimal characters (0-9, a-f)"
 	}
 	return ""

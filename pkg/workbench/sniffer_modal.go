@@ -201,7 +201,7 @@ func (a *App) renderSnifferModal() {
 							})
 							button.PrimarySM(a.Svc.T("sniffer.modal.grab"), func() {
 								if err := a.Svc.SubmitSniffedResource(res); err != nil {
-									a.Svc.Toast.Push("Download Error", err.Error(), feedback.ToneDanger)
+									a.Svc.Toast.Push(a.Svc.TPeek("toast.download_error"), err.Error(), feedback.ToneDanger)
 									return
 								}
 								a.Svc.Toast.Push(a.Svc.TPeek("sniffer.modal.queued"), res.FileName, feedback.ToneSuccess)

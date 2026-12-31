@@ -214,7 +214,7 @@ func (a *App) onClipboardLinksDetected(links []string) {
 				}
 				snap, err := a.Svc.Mgr.Submit(core.TaskSpec{URI: target, MaxConnections: conn})
 				if err != nil {
-					a.Svc.Toast.Push("Submission Failed", err.Error(), feedback.ToneDanger)
+					a.Svc.Toast.Push(a.Svc.TPeek("toast.submission_failed"), err.Error(), feedback.ToneDanger)
 					return
 				}
 				a.Svc.SelectedTaskSig.Set(snap.Spec.ID)

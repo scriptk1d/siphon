@@ -4,7 +4,6 @@
 package workbench
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -346,7 +345,7 @@ func (sv *Services) SyncOnUIThread() {
 		if staleGen || staleURI {
 			// Discard stale inspection callback so it never clobbers newer user input.
 		} else if errMsg != "" {
-			sv.Toast.Push("Inspection Error", errMsg, feedback.ToneDanger)
+			sv.Toast.Push(sv.TPeek("toast.inspection_error"), errMsg, feedback.ToneDanger)
 		} else if meta != nil {
 			sv.TorrentMetaSig.Set(meta)
 		}
@@ -472,9 +471,11 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 	if err != nil {
 		return nil, err
 	}
+	for _, lang := range i18n.SupportedLanguages() {
+		kernel.RegisterTranslations(lang.Code, i18n.Catalog(lang.Code))
+	}
 	wb.Provide[*Services](kernel, sv)
 	kernel.Start()
-	kernel.StatusBanner.Set("Ready · Listening for browser, clipboard, and command-line downloads")
 
 	openTransfersTab(kernel)
 
@@ -523,6 +524,16 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 	app.StartSilentSig.Set(cfg.StartSilent)
 	if strings.TrimSpace(cfg.Language) != "" {
 		sv.LangSig.Set(i18n.NormalizeLang(cfg.Language))
+	}
+	activeLang := sv.LangSig.Peek()
+	if kernel.Locale != nil {
+		kernel.Locale.Set(activeLang)
+	}
+	kernel.StatusBanner.Set(i18n.T(activeLang, "status.ready"))
+	for _, tab := range kernel.Tabs.Peek() {
+		if tab != nil && tab.Title != nil {
+			tab.Title.Set(sv.TabTitle(WorkspaceTabID(tab.ID)))
+		}
 	}
 	sv.AutoInterceptSig.Set(cfg.AutoIntercept)
 	sv.StreamSniffSig.Set(cfg.StreamSniff)
@@ -739,184 +750,187 @@ func (a *App) RenderRoot() {
 			s.Gap(0),
 		).Children(func() {
 			// 1. Sleek Frameless Client-Side TitleBar
-			window.RenderTitleBar(window.TitleBarConfig{
-				BrandIcon:     appicon.BrandGlyph,
-				BrandTitle:    "Siphon",
-				VersionBadge:  "v" + updater.AppVersion,
-				Height:        36,
-				EnableOSDrag:  true,
-				ShowWinChrome: a.NativeWin != nil,
-				Controls: window.WindowControlsConfig{
-					Window:    a.NativeWin,
-					Maximized: a.WinMaximized,
-					OnClose:   a.HandleWindowClose,
-				},
-				Menus: []window.MenuSpec{
-					{
-						Label: "Tasks",
-						Populate: func(m *ui.Menu) {
-							m.Item("New Download Task...").OnClick(func() { a.Svc.NewDialogOpen.Set(true) })
-							m.Item("Import URL List (.txt)...").OnClick(func() {
-								a.Svc.PickURLListFile("Import URL List", func(txt string) {
-									a.NewURLSig.Set(txt)
-									a.Svc.NewDialogOpen.Set(true)
+			ui.Dynamic(func() {
+				_ = a.Svc.LangSig.Get()
+				window.RenderTitleBar(window.TitleBarConfig{
+					BrandIcon:     appicon.BrandGlyph,
+					BrandTitle:    "Siphon",
+					VersionBadge:  "v" + updater.AppVersion,
+					Height:        36,
+					EnableOSDrag:  true,
+					ShowWinChrome: a.NativeWin != nil,
+					Controls: window.WindowControlsConfig{
+						Window:    a.NativeWin,
+						Maximized: a.WinMaximized,
+						OnClose:   a.HandleWindowClose,
+					},
+					Menus: []window.MenuSpec{
+						{
+							Label: a.Svc.T("menu.tasks"),
+							Populate: func(m *ui.Menu) {
+								m.Item(a.Svc.TPeek("menu.tasks.new")).OnClick(func() { a.Svc.NewDialogOpen.Set(true) })
+								m.Item(a.Svc.TPeek("menu.tasks.import_urls")).OnClick(func() {
+									a.Svc.PickURLListFile(a.Svc.TPeek("picker.import_url_list"), func(txt string) {
+										a.NewURLSig.Set(txt)
+										a.Svc.NewDialogOpen.Set(true)
+									})
 								})
-							})
-							m.Item(a.Svc.TPeek("transfers.action.export_links")).OnClick(func() {
-								exp := core.ExportQueueURIs(a.Svc.Mgr.List())
-								if exp == "" {
-									a.Svc.Toast.Push("Queue Empty", "No download links to export", feedback.ToneNeutral)
-									return
-								}
-								a.Svc.CopyTextToClipboard(exp, a.Svc.TPeek("transfers.toast.link_copied"))
-							})
-							m.Item("Open Magnet / Torrent...").OnClick(func() { a.SwitchWorkspace(TabBitTorrent) })
-							m.Item("Mirror Website Offline...").OnClick(func() { a.SwitchWorkspace(TabSiteMirror) })
-							m.Separator()
-							m.Item("Pause All Active").OnClick(func() {
-								a.Svc.RunTaskAction(func() {
-									for _, t := range a.Svc.Mgr.List() {
-										a.Svc.Mgr.Pause(t.Spec.ID)
+								m.Item(a.Svc.TPeek("transfers.action.export_links")).OnClick(func() {
+									exp := core.ExportQueueURIs(a.Svc.Mgr.List())
+									if exp == "" {
+										a.Svc.Toast.Push(a.Svc.TPeek("toast.queue_empty.title"), a.Svc.TPeek("toast.queue_empty.msg"), feedback.ToneNeutral)
+										return
+									}
+									a.Svc.CopyTextToClipboard(exp, a.Svc.TPeek("transfers.toast.link_copied"))
+								})
+								m.Item(a.Svc.TPeek("menu.tasks.open_torrent")).OnClick(func() { a.SwitchWorkspace(TabBitTorrent) })
+								m.Item(a.Svc.TPeek("menu.tasks.mirror_site")).OnClick(func() { a.SwitchWorkspace(TabSiteMirror) })
+								m.Separator()
+								m.Item(a.Svc.TPeek("tray.pause_all")).OnClick(func() {
+									a.Svc.RunTaskAction(func() {
+										for _, t := range a.Svc.Mgr.List() {
+											a.Svc.Mgr.Pause(t.Spec.ID)
+										}
+									})
+								})
+								m.Item(a.Svc.TPeek("tray.resume_all")).OnClick(func() {
+									a.Svc.RunTaskAction(func() {
+										for _, t := range a.Svc.Mgr.List() {
+											a.Svc.Mgr.Resume(t.Spec.ID)
+										}
+									})
+								})
+								m.Item(a.Svc.TPeek("menu.tasks.clear_history")).OnClick(func() {
+									n := a.Svc.Mgr.ClearCompleted()
+									a.Svc.RefreshTasks()
+									a.Svc.Toast.Push(a.Svc.TPeek("toast.history_cleaned.title"), a.Svc.TPeek("toast.history_cleaned.msg", n), feedback.ToneNeutral)
+								})
+								m.Separator()
+								m.Item(a.Svc.TPeek("tray.quit")).OnClick(func() {
+									if a.OnRequestQuit != nil {
+										a.OnRequestQuit()
+									} else if a.NativeWin != nil {
+										a.NativeWin.Close()
 									}
 								})
-							})
-							m.Item("Resume All Paused").OnClick(func() {
-								a.Svc.RunTaskAction(func() {
-									for _, t := range a.Svc.Mgr.List() {
-										a.Svc.Mgr.Resume(t.Spec.ID)
+							},
+						},
+						{
+							Label: a.Svc.T("menu.appearance"),
+							Populate: func(m *ui.Menu) {
+								m.Item(a.Svc.TPeek("menu.appearance.toggle_theme")).OnClick(func() { a.ToggleLightDark() })
+								m.Item(a.Svc.TPeek("menu.appearance.theme_studio")).OnClick(func() { a.SwitchWorkspace(TabCaptureRule) })
+								m.Separator()
+								for _, pr := range CuratedThemePresets() {
+									target := pr
+									m.Item(a.Svc.TPeek("menu.appearance.theme_prefix", target.Title)).OnClick(func() { a.ApplyThemePreset(target.ID) })
+								}
+								m.Separator()
+								m.Item(a.Svc.TPeek("menu.appearance.corner_soft")).OnClick(func() { a.SetCornerGeometry(theme.RadiusRounded) })
+								m.Item(a.Svc.TPeek("menu.appearance.corner_compact")).OnClick(func() { a.SetCornerGeometry(theme.RadiusCompact) })
+								m.Item(a.Svc.TPeek("menu.appearance.corner_sharp")).OnClick(func() { a.SetCornerGeometry(theme.RadiusSharp) })
+								m.Separator()
+								for _, lang := range i18n.SupportedLanguages() {
+									l := lang
+									m.Item(a.Svc.TPeek("menu.appearance.language_prefix", l.NativeName)).OnClick(func() { a.SetLanguage(l.Code) })
+								}
+							},
+						},
+						{
+							Label: a.Svc.T("menu.view"),
+							Populate: func(m *ui.Menu) {
+								m.Item(a.Svc.TPeek("menu.view.toggle_categories")).OnClick(func() { a.Kernel.ToggleSlot(wb.SlotLeft) })
+								m.Item(a.Svc.TPeek("menu.view.toggle_inspector")).OnClick(func() { a.Kernel.ToggleSlot(wb.SlotBottom) })
+								m.Item(a.Svc.TPeek("menu.view.toggle_dropzone")).OnClick(func() { a.Svc.DropZoneOpen.Set(!a.Svc.DropZoneOpen.Peek()) })
+								m.Item(a.Svc.TPeek("menu.view.hide_tray")).OnClick(func() { a.HideToTray() })
+								m.Item(a.Svc.TPeek("menu.view.command_palette")).OnClick(func() { a.PaletteCtrl.Open() })
+							},
+						},
+						{
+							Label: a.Svc.T("menu.help"),
+							Populate: func(m *ui.Menu) {
+								m.Item(a.Svc.TPeek("menu.help.replay_intro")).OnClick(func() { a.ReplayStartupSplash() })
+								m.Item(a.Svc.TPeek("menu.help.settings")).OnClick(func() { a.SwitchWorkspace(TabSettings) })
+								m.Item(a.Svc.TPeek("menu.help.about_updates")).OnClick(func() { a.OpenAboutAndCheckUpdates() })
+							},
+						},
+					},
+					RenderRight: func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(0, 10)).Children(func() {
+							// Live throughput pill with animated wave bars when active
+							ui.Dynamic(func() {
+								_ = a.Svc.TasksSig.Get()
+								rt := theme.ActiveRadiusTokens()
+								act, spd, _ := a.Svc.Mgr.AggregateTelemetry()
+								spdColor := s.LightDark(s.Hex("#059669"), s.Hex("#34d399"))
+								ui.Row().Style(
+									s.Height(24),
+									s.Padding(0, 10),
+									s.Align(s.Center),
+									s.Gap(6),
+									s.Radius(rt.Pill),
+									s.Background(s.Palette.Accent.Alpha(0.10)),
+									s.BorderWidth(1),
+									s.BorderColor(s.Palette.Border),
+								).Children(func() {
+									if act > 0 && a.EffectsOnSig.Get() {
+										loading.BarsWave(loading.Options{Size: 12, Color: spdColor})
+									} else {
+										ui.Box().Style(s.Width(7), s.Height(7), s.Radius(99), s.Background(spdColor))
 									}
+									ui.Text(a.Svc.T("topbar.active_speed", act, transfer.FormatRate(spd))).Style(
+										s.Font("monospace"),
+										s.FontSize(10.5),
+										s.FontWeight(s.Semibold),
+										s.TextColor(spdColor),
+									)
 								})
 							})
-							m.Item("Clear Completed History").OnClick(func() {
-								n := a.Svc.Mgr.ClearCompleted()
-								a.Svc.RefreshTasks()
-								a.Svc.Toast.Push("History Cleaned", fmt.Sprintf("Cleared %d finished entry(s)", n), feedback.ToneNeutral)
-							})
-							m.Separator()
-							m.Item("Quit Siphon").OnClick(func() {
-								if a.OnRequestQuit != nil {
-									a.OnRequestQuit()
-								} else if a.NativeWin != nil {
-									a.NativeWin.Close()
-								}
-							})
-						},
-					},
-					{
-						Label: "Appearance",
-						Populate: func(m *ui.Menu) {
-							m.Item("Toggle Light / Dark Theme").OnClick(func() { a.ToggleLightDark() })
-							m.Item("Open Theme Studio...").OnClick(func() { a.SwitchWorkspace(TabCaptureRule) })
-							m.Separator()
-							for _, pr := range CuratedThemePresets() {
-								target := pr
-								m.Item("Theme: " + target.Title).OnClick(func() { a.ApplyThemePreset(target.ID) })
-							}
-							m.Separator()
-							m.Item("Corner Style: Soft (8px)").OnClick(func() { a.SetCornerGeometry(theme.RadiusRounded) })
-							m.Item("Corner Style: Compact (4px)").OnClick(func() { a.SetCornerGeometry(theme.RadiusCompact) })
-							m.Item("Corner Style: Sharp (0px)").OnClick(func() { a.SetCornerGeometry(theme.RadiusSharp) })
-							m.Separator()
-							for _, lang := range i18n.SupportedLanguages() {
-								l := lang
-								m.Item("Language: " + l.NativeName).OnClick(func() { a.SetLanguage(l.Code) })
-							}
-						},
-					},
-					{
-						Label: "View",
-						Populate: func(m *ui.Menu) {
-							m.Item("Toggle Sub-Categories Sidebar").OnClick(func() { a.Kernel.ToggleSlot(wb.SlotLeft) })
-							m.Item("Toggle Live Segment Inspector").OnClick(func() { a.Kernel.ToggleSlot(wb.SlotBottom) })
-							m.Item("Toggle Floating Quick Drop").OnClick(func() { a.Svc.DropZoneOpen.Set(!a.Svc.DropZoneOpen.Peek()) })
-							m.Item("Hide to System Tray").OnClick(func() { a.HideToTray() })
-							m.Item("Command Palette...").OnClick(func() { a.PaletteCtrl.Open() })
-						},
-					},
-					{
-						Label: "Help",
-						Populate: func(m *ui.Menu) {
-							m.Item("Replay Launch Animation").OnClick(func() { a.ReplayStartupSplash() })
-							m.Item("Settings...").OnClick(func() { a.SwitchWorkspace(TabSettings) })
-							m.Item("About Siphon & Check Updates...").OnClick(func() { a.OpenAboutAndCheckUpdates() })
-						},
-					},
-				},
-				RenderRight: func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(0, 10)).Children(func() {
-						// Live throughput pill with animated wave bars when active
-						ui.Dynamic(func() {
-							_ = a.Svc.TasksSig.Get()
-							rt := theme.ActiveRadiusTokens()
-							act, spd, _ := a.Svc.Mgr.AggregateTelemetry()
-							spdColor := s.LightDark(s.Hex("#059669"), s.Hex("#34d399"))
-							ui.Row().Style(
-								s.Height(24),
-								s.Padding(0, 10),
-								s.Align(s.Center),
-								s.Gap(6),
-								s.Radius(rt.Pill),
-								s.Background(s.Palette.Accent.Alpha(0.10)),
-								s.BorderWidth(1),
-								s.BorderColor(s.Palette.Border),
-							).Children(func() {
-								if act > 0 && a.EffectsOnSig.Get() {
-									loading.BarsWave(loading.Options{Size: 12, Color: spdColor})
-								} else {
-									ui.Box().Style(s.Width(7), s.Height(7), s.Radius(99), s.Background(spdColor))
-								}
-								ui.Text(fmt.Sprintf("%d active · %s", act, transfer.FormatRate(spd))).Style(
-									s.Font("monospace"),
-									s.FontSize(10.5),
-									s.FontWeight(s.Semibold),
-									s.TextColor(spdColor),
-								)
-							})
-						})
 
-						a.renderSnifferPill()
-						a.renderRecentNotificationsPill()
-						// Quick Sun/Moon theme switch pill
-						ui.Dynamic(func() {
-							isLight := a.IsLightSig.Get()
-							rt := theme.ActiveRadiusTokens()
-							ic := IconSun
-							tip := "Light"
-							if isLight {
-								ic = IconMoon
-								tip = "Dark"
-							}
-							ui.Row().Style(
-								s.Height(24),
-								s.Padding(0, 8),
-								s.Align(s.Center),
-								s.Gap(4),
-								s.Radius(rt.SM),
-								s.Background(s.Palette.Surface),
-								s.BorderWidth(1),
-								s.BorderColor(s.Palette.Border),
-								s.Cursor(s.CursorPointer),
-								s.Hover(s.BorderColor(s.Palette.Accent)),
-							).OnClick(func() {
-								a.ToggleLightDark()
-							}).Children(func() {
-								ui.Icon(ic).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Palette.Text))
-								ui.Text(tip).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+							a.renderSnifferPill()
+							a.renderRecentNotificationsPill()
+							// Quick Sun/Moon theme switch pill
+							ui.Dynamic(func() {
+								isLight := a.IsLightSig.Get()
+								rt := theme.ActiveRadiusTokens()
+								ic := IconSun
+								tip := a.Svc.T("topbar.theme_light")
+								if isLight {
+									ic = IconMoon
+									tip = a.Svc.T("topbar.theme_dark")
+								}
+								ui.Row().Style(
+									s.Height(24),
+									s.Padding(0, 8),
+									s.Align(s.Center),
+									s.Gap(4),
+									s.Radius(rt.SM),
+									s.Background(s.Palette.Surface),
+									s.BorderWidth(1),
+									s.BorderColor(s.Palette.Border),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.BorderColor(s.Palette.Accent)),
+								).OnClick(func() {
+									a.ToggleLightDark()
+								}).Children(func() {
+									ui.Icon(ic).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Palette.Text))
+									ui.Text(tip).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
+								})
 							})
-						})
 
-						ui.Dynamic(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-								button.SecondarySM(a.Svc.T("topbar.quick_drop"), func() {
-									a.Svc.DropZoneOpen.Set(!a.Svc.DropZoneOpen.Peek())
-								})
-								button.PrimarySM("+ "+a.Svc.T("topbar.add_task"), func() {
-									a.Svc.NewDialogOpen.Set(true)
+							ui.Dynamic(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+									button.SecondarySM(a.Svc.T("topbar.quick_drop"), func() {
+										a.Svc.DropZoneOpen.Set(!a.Svc.DropZoneOpen.Peek())
+									})
+									button.PrimarySM("+ "+a.Svc.T("topbar.add_task"), func() {
+										a.Svc.NewDialogOpen.Set(true)
+									})
 								})
 							})
 						})
-					})
-				},
+					},
+				})
 			})
 
 			// 2. Main Body: Slim Left Icon Rail + Modular Workbench Shell
@@ -942,7 +956,7 @@ func (a *App) RenderRoot() {
 							HideTopBar:  true,
 							LeftWidth:   220,
 							BottomH:     154,
-							WelcomeText: "Choose a view on the left rail or click + Add Task to begin.",
+							WelcomeText: a.Svc.T("shell.welcome"),
 						})
 					})
 				})
