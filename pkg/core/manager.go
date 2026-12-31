@@ -77,7 +77,26 @@ func NewManager(storeDir, defaultDir string) (*Manager, error) {
 
 // DefaultSaveDir returns the configured default output directory.
 func (m *Manager) DefaultSaveDir() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	return m.defaultDir
+}
+
+// SetDefaultSaveDir updates the default output directory for new downloads.
+func (m *Manager) SetDefaultSaveDir(dir string) error {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return fmt.Errorf("download directory cannot be empty")
+	}
+	cleaned := filepath.Clean(dir)
+	if err := os.MkdirAll(cleaned, 0o755); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.defaultDir = cleaned
+	m.mu.Unlock()
+	m.notify()
+	return nil
 }
 
 // Limiter returns the global shared bandwidth token bucket.

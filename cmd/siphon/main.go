@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -170,10 +171,16 @@ func runWorkbenchGUI(startupArgs []string) error {
 	if err != nil {
 		return err
 	}
-	app.EnableStartupSplash()
+	app.SyncAutostartState()
 
-	// Handle startup siphon:// or magnet:? arguments passed by OS file/scheme associations.
+	// Parse GUI startup flags (--silent / --minimized) and OS-forwarded URLs/magnets.
+	silentFlag := false
 	for _, a := range startupArgs {
+		switch strings.TrimSpace(a) {
+		case "--silent", "--minimized":
+			silentFlag = true
+			continue
+		}
 		if spec, pErr := bridge.ParseSiphonURI(a); pErr == nil {
 			_, _ = mgr.Submit(spec)
 		} else if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") || strings.HasPrefix(a, "magnet:?") {
@@ -181,14 +188,103 @@ func runWorkbenchGUI(startupArgs []string) error {
 		}
 	}
 
+	startHidden := silentFlag || app.StartSilentSig.Peek()
+	if !startHidden {
+		app.EnableStartupSplash()
+	}
+
+	var (
+		tray     *desktop.Tray
+		quitOnce sync.Once
+	)
+	quitApp := func() {
+		quitOnce.Do(func() {
+			if tray != nil {
+				tray.Destroy()
+			}
+			sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			mgr.Shutdown(sCtx)
+			sCancel()
+			cancel()
+			desktop.App.Quit()
+		})
+	}
+	app.OnRequestQuit = quitApp
+
 	desktop.App.WhenReady(func() {
 		appicon.BootstrapAppIcon()
-		win := desktop.NewWindow(desktop.WindowOptions{
+
+		// Build system tray icon and context menu before creating the main window so silent launch works cleanly.
+		var win *desktop.Window
+		trayMenu := desktop.NewMenu([]*desktop.MenuItem{
+			{
+				Label: "Show Siphon",
+				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
+					if win != nil {
+						win.Update(func() { app.ShowFromTray() })
+					}
+				},
+			},
+			{
+				Label: "Add Download Task...",
+				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
+					if win != nil {
+						win.Update(func() {
+							app.ShowFromTray()
+							app.Svc.NewDialogOpen.Set(true)
+						})
+					}
+				},
+			},
+			desktop.Separator(),
+			{
+				Label: "Pause All Active",
+				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
+					app.Svc.RunTaskAction(func() {
+						for _, t := range mgr.List() {
+							mgr.Pause(t.Spec.ID)
+						}
+					})
+				},
+			},
+			{
+				Label: "Resume All Paused",
+				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
+					app.Svc.RunTaskAction(func() {
+						for _, t := range mgr.List() {
+							mgr.Resume(t.Spec.ID)
+						}
+					})
+				},
+			},
+			desktop.Separator(),
+			{
+				Label: "Quit Siphon",
+				Click: func(_ *desktop.MenuItem, _ *desktop.Window) { quitApp() },
+			},
+		})
+		if tr, tErr := desktop.NewTray(desktop.TrayOptions{
+			ID:      appicon.AppReverseID,
+			Icon:    appicon.PNG32(),
+			ToolTip: "Siphon — Download Workbench",
+			Menu:    trayMenu,
+		}); tErr == nil && tr != nil {
+			tray = tr
+			app.TrayAvailable = true
+			tray.OnClick(func() {
+				if win != nil {
+					win.Update(func() { app.ShowFromTray() })
+				}
+			})
+		}
+
+		win = desktop.NewWindow(desktop.WindowOptions{
 			Title:             "Siphon",
 			Width:             1280,
 			Height:            800,
 			MinWidth:          960,
 			MinHeight:         600,
+			Hidden:            startHidden && app.TrayAvailable,
 			TitleBarStyle:     desktop.TitleBarHiddenInset,
 			HideWindowButtons: runtime.GOOS != "darwin",
 			CornerRadius:      0,
@@ -196,17 +292,24 @@ func runWorkbenchGUI(startupArgs []string) error {
 			Content:           ui.View(app.RenderRoot),
 		})
 		app.NativeWin = win
+		app.Svc.SetWindowWake(func() {
+			win.Update(func() {
+				app.Svc.SyncOnUIThread()
+			})
+		})
 		appicon.ApplyWindowIcon(win)
 		win.OnMaximize(func() { app.WinMaximized.Set(true) })
 		win.OnUnmaximize(func() { app.WinMaximized.Set(false) })
+		win.OnClose(func(e *desktop.CloseEvent) {
+			if !e.Quitting && app.MinimizeToTraySig.Peek() && app.TrayAvailable {
+				e.PreventDefault()
+				win.Hide()
+			}
+		})
 	})
 
 	desktop.App.OnWindowAllClosed(func() {
-		sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		mgr.Shutdown(sCtx)
-		sCancel()
-		cancel()
-		desktop.App.Quit()
+		quitApp()
 	})
 	return desktop.App.Run()
 }
@@ -413,6 +516,7 @@ func printUsage() {
 
 Usage:
   siphon                                Launch the desktop Workbench GUI
+  siphon --silent                       Launch silently minimized in the system tray
   siphon --daemon                       Run the background transfer service headlessly
   siphon grab [flags] <url>             Download a file via dynamic multi-connection ranges
   siphon mirror [flags] <site-url>      Save a complete website for offline browsing
@@ -592,6 +696,12 @@ func runGUIVerificationShots(outDir string) error {
 		return err
 	}
 	app.Svc.DropZoneOpen.Set(false)
+
+	// Shot 7: Dedicated Settings Panel (Storage, Bandwidth, Capture, System Tray & Startup)
+	app.SwitchWorkspace(workbench.TabSettings)
+	if err := saveShot("07-settings-panel.png"); err != nil {
+		return err
+	}
 
 	mgr.Cancel(liveSnap.Spec.ID)
 	return nil

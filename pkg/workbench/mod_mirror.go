@@ -78,7 +78,16 @@ func renderMirrorWorkspace(k *wb.Kernel) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 					ui.Box().Style(s.Width(0), s.Grow(2)).Children(func() {
 						input.Field("Destination Directory", "", "", func() {
-							input.Text(saveDirSig, input.TextOptions{Placeholder: sv.Mgr.DefaultSaveDir()})
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+								ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {
+									input.Text(saveDirSig, input.TextOptions{Placeholder: sv.Mgr.DefaultSaveDir()})
+								})
+								button.Secondary("Browse...", func() {
+									sv.PickDirectory("Select Mirror Destination Folder", saveDirSig.Peek(), func(dir string) {
+										saveDirSig.Set(dir)
+									})
+								})
+							})
 						})
 					})
 					ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {

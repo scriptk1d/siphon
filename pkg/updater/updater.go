@@ -22,7 +22,7 @@ import (
 )
 
 // AppVersion is the current Siphon semantic version (overridable at build time via -ldflags -X).
-var AppVersion = "0.1.2"
+var AppVersion = "0.1.3"
 
 const (
 	AppName           = "Siphon"

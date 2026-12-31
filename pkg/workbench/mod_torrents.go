@@ -92,8 +92,16 @@ func renderTorrentsWorkspace(k *wb.Kernel) {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {
 					input.Text(uriSig, input.TextOptions{
-						Placeholder: "Paste magnet:?xt=urn:btih:... or path to .torrent file",
+						Placeholder: "Paste magnet:?xt=urn:btih:... or choose a .torrent file",
 						Clearable:   true,
+					})
+				})
+				button.Secondary("Browse .torrent...", func() {
+					sv.PickTorrentFiles("Select Torrent File", false, func(paths []string) {
+						if len(paths) > 0 {
+							uriSig.Set(paths[0])
+							inspectNow()
+						}
 					})
 				})
 				ui.Dynamic(func() {

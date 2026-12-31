@@ -35,32 +35,41 @@ type ThemePreset struct {
 
 // AppearanceConfig persists user theme, corner geometry, zoom, and animation preferences.
 type AppearanceConfig struct {
-	ThemeID       string            `json:"theme_id"`
-	LastDarkID    string            `json:"last_dark_id"`
-	LastLightID   string            `json:"last_light_id"`
-	CornerRadius  float32           `json:"corner_radius"`
-	ZoomPercent   int               `json:"zoom_percent"`
-	EnableEffects bool              `json:"enable_effects"`
-	StartupSplash bool              `json:"startup_splash"`
-	SpeedLimitBPS int64             `json:"speed_limit_bps,omitempty"`
-	AutoIntercept bool              `json:"auto_intercept"`
-	StreamSniff   bool              `json:"stream_sniff"`
-	ClipWatch     bool              `json:"clip_watch"`
-	CustomTheme   *theme.CustomSpec `json:"custom_theme,omitempty"`
+	ThemeID            string            `json:"theme_id"`
+	LastDarkID         string            `json:"last_dark_id"`
+	LastLightID        string            `json:"last_light_id"`
+	CornerRadius       float32           `json:"corner_radius"`
+	ZoomPercent        int               `json:"zoom_percent"`
+	EnableEffects      bool              `json:"enable_effects"`
+	StartupSplash      bool              `json:"startup_splash"`
+	SpeedLimitBPS      int64             `json:"speed_limit_bps,omitempty"`
+	AutoIntercept      bool              `json:"auto_intercept"`
+	StreamSniff        bool              `json:"stream_sniff"`
+	ClipWatch          bool              `json:"clip_watch"`
+	DefaultSaveDir     string            `json:"default_save_dir,omitempty"`
+	DefaultConnections int               `json:"default_connections,omitempty"`
+	MinimizeToTray     bool              `json:"minimize_to_tray"`
+	LaunchAtLogin      bool              `json:"launch_at_login"`
+	StartSilent        bool              `json:"start_silent"`
+	CustomTheme        *theme.CustomSpec `json:"custom_theme,omitempty"`
 }
 
 func defaultAppearanceConfig() AppearanceConfig {
 	return AppearanceConfig{
-		ThemeID:       "Siphon Midnight",
-		LastDarkID:    "Siphon Midnight",
-		LastLightID:   "Siphon Daylight",
-		CornerRadius:  theme.RadiusRounded, // Soft 8px modern ergonomic default
-		ZoomPercent:   100,
-		EnableEffects: true,
-		StartupSplash: true,
-		AutoIntercept: true,
-		StreamSniff:   true,
-		ClipWatch:     true,
+		ThemeID:            "Siphon Midnight",
+		LastDarkID:         "Siphon Midnight",
+		LastLightID:        "Siphon Daylight",
+		CornerRadius:       theme.RadiusRounded, // Soft 8px modern ergonomic default
+		ZoomPercent:        100,
+		EnableEffects:      true,
+		StartupSplash:      true,
+		AutoIntercept:      true,
+		StreamSniff:        true,
+		ClipWatch:          true,
+		DefaultConnections: 8,
+		MinimizeToTray:     true,
+		LaunchAtLogin:      false,
+		StartSilent:        false,
 	}
 }
 
@@ -203,18 +212,25 @@ func (a *App) saveAppearance() {
 		return
 	}
 	cfg := AppearanceConfig{
-		ThemeID:       a.ActiveThemeSig.Peek(),
-		LastDarkID:    a.lastDarkTheme,
-		LastLightID:   a.lastLightTheme,
-		CornerRadius:  a.RadiusSig.Peek(),
-		ZoomPercent:   a.ZoomCtrl.Percent.Peek(),
-		EnableEffects: a.EffectsOnSig.Peek(),
-		StartupSplash: a.StartupAnimPrefSig.Peek(),
-		CustomTheme:   a.customTheme,
+		ThemeID:        a.ActiveThemeSig.Peek(),
+		LastDarkID:     a.lastDarkTheme,
+		LastLightID:    a.lastLightTheme,
+		CornerRadius:   a.RadiusSig.Peek(),
+		ZoomPercent:    a.ZoomCtrl.Percent.Peek(),
+		EnableEffects:  a.EffectsOnSig.Peek(),
+		StartupSplash:  a.StartupAnimPrefSig.Peek(),
+		MinimizeToTray: a.MinimizeToTraySig != nil && a.MinimizeToTraySig.Peek(),
+		LaunchAtLogin:  a.LaunchAtLoginSig != nil && a.LaunchAtLoginSig.Peek(),
+		StartSilent:    a.StartSilentSig != nil && a.StartSilentSig.Peek(),
+		CustomTheme:    a.customTheme,
 	}
 	if a.Svc != nil {
 		if a.Svc.Mgr != nil {
 			cfg.SpeedLimitBPS = a.Svc.Mgr.Limiter().LimitBPS()
+			cfg.DefaultSaveDir = a.Svc.Mgr.DefaultSaveDir()
+		}
+		if a.NewConnSig != nil {
+			cfg.DefaultConnections = a.NewConnSig.Peek()
 		}
 		if a.Svc.AutoInterceptSig != nil {
 			cfg.AutoIntercept = a.Svc.AutoInterceptSig.Peek()

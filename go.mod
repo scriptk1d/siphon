@@ -3,7 +3,7 @@ module github.com/scriptk1d/siphon
 go 1.27.5
 
 require (
-	github.com/scriptk1d/nothing v0.8.2
+	github.com/scriptk1d/nothing v0.8.3
 	golang.org/x/sys v0.50.0
 )
 

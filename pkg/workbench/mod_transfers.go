@@ -248,20 +248,18 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				button.SecondarySM("Resume All", func() {
-					go func() {
+					sv.RunTaskAction(func() {
 						for _, t := range sv.Mgr.List() {
 							sv.Mgr.Resume(t.Spec.ID)
 						}
-						sv.MarkDirty()
-					}()
+					})
 				})
 				button.SecondarySM("Pause All", func() {
-					go func() {
+					sv.RunTaskAction(func() {
 						for _, t := range sv.Mgr.List() {
 							sv.Mgr.Pause(t.Spec.ID)
 						}
-						sv.MarkDirty()
-					}()
+					})
 				})
 				button.SecondarySM("Clear Finished", func() {
 					sv.Mgr.ClearCompleted()
@@ -495,21 +493,21 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					taskID := t.Spec.ID
 					if isActive {
-						cardIconActionBtn(IconPause, s.Palette.Text, rad.SM, func() {
-							go func() { sv.Mgr.Pause(taskID); sv.MarkDirty() }()
+						cardIconActionBtn("Pause Task", IconPause, s.Palette.Text, rad.SM, func() {
+							sv.RunTaskAction(func() { sv.Mgr.Pause(taskID) })
 						})
 					} else if t.State == core.StatePaused || t.State == core.StateFailed || t.State == core.StateCanceled {
-						cardIconActionBtn(IconPlay, s.Palette.Accent, rad.SM, func() {
-							go func() { sv.Mgr.Resume(taskID); sv.MarkDirty() }()
+						cardIconActionBtn("Resume Task", IconPlay, s.Palette.Accent, rad.SM, func() {
+							sv.RunTaskAction(func() { sv.Mgr.Resume(taskID) })
 						})
 					}
 					if t.State != core.StateCompleted && t.State != core.StateCanceled {
-						cardIconActionBtn(IconStop, s.LightDark(s.Hex("#dc2626"), s.Hex("#fb7185")), rad.SM, func() {
-							go func() { sv.Mgr.Cancel(taskID); sv.MarkDirty() }()
+						cardIconActionBtn("Cancel Task", IconStop, s.LightDark(s.Hex("#dc2626"), s.Hex("#fb7185")), rad.SM, func() {
+							sv.RunTaskAction(func() { sv.Mgr.Cancel(taskID) })
 						})
 					}
-					cardIconActionBtn(icons.Trash, s.Palette.TextMuted, rad.SM, func() {
-						go func() { sv.Mgr.Remove(taskID, false); sv.MarkDirty() }()
+					cardIconActionBtn("Remove Task", icons.Trash, s.Palette.TextMuted, rad.SM, func() {
+						sv.RunTaskAction(func() { sv.Mgr.Remove(taskID, false) })
 					})
 				})
 			})
@@ -574,8 +572,8 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 	})
 }
 
-func cardIconActionBtn(ic *ui.SVG, tint s.Color, rad float32, onClick func()) {
-	ui.Box().Style(
+func cardIconActionBtn(label string, ic *ui.SVG, tint s.Color, rad float32, onClick func()) {
+	ui.ButtonBase().Label(label).Tooltip(label).Style(
 		s.Width(30),
 		s.Height(28),
 		s.Align(s.Center),
