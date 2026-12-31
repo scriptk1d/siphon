@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Siphon Download & Media Capture",
+  "version": "0.2.0",
+  "description": "High-speed browser download interception, webpage media & stream sniffing (.m3u8/.mpd/.mp4), authenticated session handoff, and offline site mirroring for Siphon.",
+  "permissions": [
+    "downloads",
+    "cookies",
+    "contextMenus",
+    "nativeMessaging",
+    "storage",
+    "webRequest",
+    "tabs",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "siphon@scriptk1d.github.io",
+      "strict_min_version": "109.0"
+    }
+  },
+  "icons": {
+    "16": "icons/icon_16.png",
+    "24": "icons/icon_24.png",
+    "32": "icons/icon_32.png",
+    "48": "icons/icon_48.png",
+    "128": "icons/icon_128.png"
+  },
+  "action": {
+    "default_title": "Siphon Capture & Sniffer",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon_16.png",
+      "24": "icons/icon_24.png",
+      "32": "icons/icon_32.png"
+    }
+  },
+  "background": {
+    "scripts": ["background.js"]
+  }
+}

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Siphon Capture &amp; Sniffer</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="hdr">
+    <div class="brand">
+      <img src="icons/icon_32.png" alt="Siphon" class="logo">
+      <div>
+        <div class="title">Siphon</div>
+        <div id="statusText" class="subtitle">Checking bridge...</div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <span id="statusBadge" class="badge badge-warn">OFFLINE</span>
+      <button id="openBtn" class="btn btn-ghost" title="Bring Siphon window to front">Open</button>
+    </div>
+  </header>
+
+  <section id="permBanner" class="perm-banner hidden">
+    <span>Grant site access to sniff webpage streams &amp; hand off cookies in Firefox.</span>
+    <button id="grantPermBtn" class="btn btn-primary btn-sm">Grant Access</button>
+  </section>
+
+  <section class="toggles">
+    <label class="toggle-row">
+      <span>Intercept browser downloads</span>
+      <input type="checkbox" id="toggleIntercept" checked>
+    </label>
+    <label class="toggle-row">
+      <span>Sniff webpage streams &amp; media</span>
+      <input type="checkbox" id="toggleSniff" checked>
+    </label>
+  </section>
+
+  <section class="filters">
+    <button class="pill active" data-kind="all">All</button>
+    <button class="pill" data-kind="stream">Streams</button>
+    <button class="pill" data-kind="video">Video</button>
+    <button class="pill" data-kind="audio">Audio</button>
+    <button class="pill" data-kind="archive">Files</button>
+  </section>
+
+  <main id="resourceList" class="list">
+    <div class="empty">Play a video or browse media to sniff page resources.</div>
+  </main>
+
+  <footer class="ftr">
+    <button id="downloadAllBtn" class="btn btn-primary">Download All</button>
+    <button id="mirrorBtn" class="btn btn-secondary">Mirror Page</button>
+    <button id="clearBtn" class="btn btn-ghost">Clear</button>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

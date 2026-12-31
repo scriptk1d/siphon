@@ -30,6 +30,8 @@ import (
 	"github.com/scriptk1d/siphon/pkg/authvault"
 	"github.com/scriptk1d/siphon/pkg/bittorrent"
 	"github.com/scriptk1d/siphon/pkg/core"
+	"github.com/scriptk1d/siphon/pkg/i18n"
+	"github.com/scriptk1d/siphon/pkg/ipc"
 	"github.com/scriptk1d/siphon/pkg/updater"
 )
 
@@ -84,9 +86,15 @@ type Services struct {
 	DropZoneOpen         *ui.Signal[bool]
 	RecentNotifOpen      *ui.Signal[bool]
 	Confirm              *ConfirmActionState
+	IPCServer            *ipc.Server
+	LangSig              *ui.Signal[string]
 	AutoInterceptSig     *ui.Signal[bool]
 	StreamSniffSig       *ui.Signal[bool]
 	ClipWatchSig         *ui.Signal[bool]
+	MinInterceptMBSig    *ui.Signal[int]
+	ChromiumExtIDSig     *ui.Signal[string]
+	SnifferDialogOpen    *ui.Signal[bool]
+	SniffedResourcesSig  *ui.Signal[[]ipc.SniffedResource]
 	AuthRulesSig         *ui.Signal[[]authvault.DomainCredentialRule]
 	AuthSessionsSig      *ui.Signal[[]authvault.EphemeralBrowserSession]
 	TorrentURISig        *ui.Signal[string]
@@ -374,9 +382,14 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 		DropZoneOpen:         ui.NewSignal(false),
 		RecentNotifOpen:      ui.NewSignal(false),
 		Confirm:              newConfirmActionState(),
+		LangSig:              ui.NewSignal(i18n.DetectSystemLang()),
 		AutoInterceptSig:     ui.NewSignal(true),
 		StreamSniffSig:       ui.NewSignal(true),
 		ClipWatchSig:         ui.NewSignal(true),
+		MinInterceptMBSig:    ui.NewSignal(1),
+		ChromiumExtIDSig:     ui.NewSignal(""),
+		SnifferDialogOpen:    ui.NewSignal(false),
+		SniffedResourcesSig:  ui.NewSignalFunc([]ipc.SniffedResource(nil), nil),
 		AuthRulesSig:         ui.NewSignalFunc(initRules, nil),
 		AuthSessionsSig:      ui.NewSignalFunc(initSessions, nil),
 		TorrentURISig:        ui.NewSignal(""),
@@ -459,9 +472,16 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 	app.MinimizeToTraySig.Set(cfg.MinimizeToTray)
 	app.LaunchAtLoginSig.Set(cfg.LaunchAtLogin)
 	app.StartSilentSig.Set(cfg.StartSilent)
+	if strings.TrimSpace(cfg.Language) != "" {
+		sv.LangSig.Set(i18n.NormalizeLang(cfg.Language))
+	}
 	sv.AutoInterceptSig.Set(cfg.AutoIntercept)
 	sv.StreamSniffSig.Set(cfg.StreamSniff)
 	sv.ClipWatchSig.Set(cfg.ClipWatch)
+	if cfg.MinInterceptMB >= 0 {
+		sv.MinInterceptMBSig.Set(cfg.MinInterceptMB)
+	}
+	sv.ChromiumExtIDSig.Set(cfg.ChromiumExtID)
 	if cfg.SpeedLimitBPS > 0 {
 		mgr.Limiter().SetLimitBPS(cfg.SpeedLimitBPS)
 	}
@@ -716,6 +736,11 @@ func (a *App) RenderRoot() {
 							m.Item("Corner Style: Soft (8px)").OnClick(func() { a.SetCornerGeometry(theme.RadiusRounded) })
 							m.Item("Corner Style: Compact (4px)").OnClick(func() { a.SetCornerGeometry(theme.RadiusCompact) })
 							m.Item("Corner Style: Sharp (0px)").OnClick(func() { a.SetCornerGeometry(theme.RadiusSharp) })
+							m.Separator()
+							for _, lang := range i18n.SupportedLanguages() {
+								l := lang
+								m.Item("Language: " + l.NativeName).OnClick(func() { a.SetLanguage(l.Code) })
+							}
 						},
 					},
 					{
@@ -769,6 +794,7 @@ func (a *App) RenderRoot() {
 							})
 						})
 
+						a.renderSnifferPill()
 						a.renderRecentNotificationsPill()
 						// Quick Sun/Moon theme switch pill
 						ui.Dynamic(func() {
@@ -799,11 +825,15 @@ func (a *App) RenderRoot() {
 							})
 						})
 
-						button.SecondarySM("Quick Drop", func() {
-							a.Svc.DropZoneOpen.Set(!a.Svc.DropZoneOpen.Peek())
-						})
-						button.PrimarySM("+ Add Task", func() {
-							a.Svc.NewDialogOpen.Set(true)
+						ui.Dynamic(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+								button.SecondarySM(a.Svc.T("topbar.quick_drop"), func() {
+									a.Svc.DropZoneOpen.Set(!a.Svc.DropZoneOpen.Peek())
+								})
+								button.PrimarySM("+ "+a.Svc.T("topbar.add_task"), func() {
+									a.Svc.NewDialogOpen.Set(true)
+								})
+							})
 						})
 					})
 				},
@@ -847,6 +877,7 @@ func (a *App) RenderRoot() {
 		// 4. Modals & Command Palette
 		a.renderNewDownloadModal()
 		a.renderAboutModal()
+		a.renderSnifferModal()
 		a.renderRecentNotificationsModal()
 		a.renderConfirmActionModal()
 		a.mountCommandPalette()
@@ -899,7 +930,7 @@ func (a *App) renderRailItem(item WorkspaceEntry) {
 				s.Hover(s.Background(s.Palette.Accent.Alpha(0.10))),
 			).Children(func() {
 				ui.Icon(item.Icon).Style(s.Width(19), s.Height(19), s.Shrink(0), s.TextColor(fg))
-				ui.Text(item.ShortLabel).Style(
+				ui.Text(a.localizedRailLabel(item.ID)).Style(
 					s.FontSize(9.5),
 					s.FontWeight(s.Semibold),
 					s.TextColor(fg),
@@ -943,58 +974,5 @@ func (a *App) renderSlimPrimaryRail() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 			a.renderRailItem(settingsEntry)
 		})
-	})
-}
-
-func (a *App) mountCommandPalette() {
-	palette.Mount(a.PaletteCtrl, func() []palette.Entry {
-		entries := []palette.Entry{
-			{
-				ID: "act.new", Title: "Tasks: Add New Download Task",
-				Keywords: "new add grab url http magnet download batch",
-				OnSelect: func() { a.Svc.NewDialogOpen.Set(true) },
-			},
-			{
-				ID: "act.theme.toggle", Title: "Appearance: Toggle Light / Dark Mode",
-				Keywords: "theme light dark daylight midnight switch",
-				OnSelect: func() { a.ToggleLightDark() },
-			},
-			{
-				ID: "act.splash", Title: "Motion: Replay Launch Animation",
-				Keywords: "splash intro animation launch replay",
-				OnSelect: func() { a.ReplayStartupSplash() },
-			},
-			{
-				ID: "act.settings", Title: "Open Settings Panel",
-				Keywords: "settings preferences folder speed limit browser updates",
-				OnSelect: func() { a.SwitchWorkspace(TabSettings) },
-			},
-			{
-				ID: "act.dropzone", Title: "Window: Toggle Floating Quick Drop Zone",
-				Keywords: "drop zone floating mini panel",
-				OnSelect: func() { a.Svc.DropZoneOpen.Set(!a.Svc.DropZoneOpen.Peek()) },
-			},
-		}
-		for _, ent := range DefaultWorkspaceEntries() {
-			target := ent
-			entries = append(entries, palette.Entry{
-				ID:       "nav." + string(target.ID),
-				Title:    "Go to: " + target.Title,
-				Keywords: target.Title + " " + target.Description,
-				OnSelect: func() { a.SwitchWorkspace(target.ID) },
-			})
-		}
-		for _, pr := range CuratedThemePresets() {
-			preset := pr
-			entries = append(entries, palette.Entry{
-				ID:       "preset." + preset.ID,
-				Title:    "Theme: " + preset.Title,
-				Keywords: "theme palette " + preset.Title + " " + preset.Subtitle,
-				OnSelect: func() { a.ApplyThemePreset(preset.ID) },
-			})
-		}
-		return entries
-	}, func(id string) {
-		a.Kernel.StatusBanner.Set("Executed command: " + id)
 	})
 }

@@ -70,6 +70,7 @@ type TaskControlPayload struct {
 // PingResult reports active daemon health and aggregate throughput.
 type PingResult struct {
 	Version       string `json:"version"`
+	HasGUI        bool   `json:"has_gui"`
 	ActiveTasks   int    `json:"active_tasks"`
 	Completed     int    `json:"completed"`
 	TotalSpeedBPS int64  `json:"total_speed_bps"`
@@ -102,7 +103,16 @@ func tokenPathFor(endpoint string) string {
 
 func shortUnixSocketFor(endpoint string) string {
 	sum := sha256.Sum256([]byte(endpoint))
-	dir := filepath.Join("/tmp", fmt.Sprintf("siphon-%d", os.Getuid()))
+	var dir string
+	if xdg := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); xdg != "" && len(xdg) < 60 {
+		dir = filepath.Join(xdg, "siphon")
+	} else {
+		dir = filepath.Join("/tmp", fmt.Sprintf("siphon-%d", os.Getuid()))
+	}
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		// Refuse symlinked runtime directory to prevent local socket redirection attacks.
+		dir = filepath.Join(os.TempDir(), fmt.Sprintf("siphon-%d-%s", os.Getuid(), hex.EncodeToString(sum[:4])))
+	}
 	_ = os.MkdirAll(dir, 0o700)
 	_ = os.Chmod(dir, 0o700)
 	return filepath.Join(dir, hex.EncodeToString(sum[:6])+".sock")
@@ -118,7 +128,13 @@ type Server struct {
 	vault      *authvault.Vault
 	bt         *bittorrent.Driver
 	ln         net.Listener
+	connSem    chan struct{}
 	mu         sync.Mutex
+	hasGUI     bool
+	onActivate func(ActivatePayload)
+	onSniffed  func()
+	captureCfg CaptureConfig
+	sniffed    []SniffedResource
 }
 
 // NewServer binds the local IPC socket and writes the 0600 authentication token.
@@ -187,11 +203,13 @@ func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *b
 		endpoint:   endpoint,
 		realSocket: realSocket,
 		token:      tok,
-		version:    "0.1.7",
+		version:    "0.1.8",
 		mgr:        mgr,
 		vault:      vault,
 		bt:         bt,
 		ln:         ln,
+		connSem:    make(chan struct{}, 32),
+		captureCfg: DefaultCaptureConfig(),
 	}, nil
 }
 
@@ -216,7 +234,15 @@ func (s *Server) Serve(ctx context.Context) error {
 			}
 			continue
 		}
-		go s.handleConn(conn)
+		select {
+		case s.connSem <- struct{}{}:
+			go func(c net.Conn) {
+				defer func() { <-s.connSem }()
+				s.handleConn(c)
+			}(conn)
+		default:
+			_ = conn.Close()
+		}
 	}
 }
 
@@ -253,7 +279,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		}
 		if subtle.ConstantTimeCompare([]byte(req.Token), []byte(s.token)) != 1 {
 			_ = enc.Encode(ResponseEnvelope{ID: req.ID, OK: false, Error: "unauthorized local IPC token"})
-			continue
+			return
 		}
 		res, err := s.dispatch(req.Method, req.Payload)
 		if err != nil {
@@ -269,13 +295,67 @@ func (s *Server) dispatch(method string, payload json.RawMessage) (any, error) {
 	switch method {
 	case MethodPing:
 		act, spd, comp := s.mgr.AggregateTelemetry()
+		s.mu.Lock()
+		hasGUI := s.hasGUI
+		s.mu.Unlock()
 		return PingResult{
 			Version:       s.version,
+			HasGUI:        hasGUI,
 			ActiveTasks:   act,
 			Completed:     comp,
 			TotalSpeedBPS: spd,
 			LimitBPS:      s.mgr.Limiter().LimitBPS(),
 		}, nil
+	case MethodActivate:
+		var req ActivatePayload
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &req); err != nil {
+				return nil, err
+			}
+		}
+		submitted := 0
+		for _, rawURI := range req.URIs {
+			u := strings.TrimSpace(rawURI)
+			if u == "" {
+				continue
+			}
+			if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "magnet:?") {
+				if _, err := s.mgr.Submit(core.TaskSpec{URI: u}); err == nil {
+					submitted++
+				}
+			}
+		}
+		s.mu.Lock()
+		fn := s.onActivate
+		hasGUI := s.hasGUI
+		s.mu.Unlock()
+		if fn != nil {
+			go fn(req)
+			return ActivateResult{Activated: true, HasGUI: hasGUI, SubmittedTasks: submitted}, nil
+		}
+		return ActivateResult{Activated: false, HasGUI: hasGUI, SubmittedTasks: submitted}, nil
+	case MethodGetCaptureConfig:
+		return s.CaptureConfig(), nil
+	case MethodSetCaptureConfig:
+		var cfg CaptureConfig
+		if err := json.Unmarshal(payload, &cfg); err != nil {
+			return nil, err
+		}
+		s.SetCaptureConfig(cfg)
+		return s.CaptureConfig(), nil
+	case MethodReportSniffed:
+		var req struct {
+			Resources []SniffedResource `json:"resources"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		added := s.RecordSniffedResources(req.Resources)
+		return map[string]int{"added": added, "total": len(s.ListSniffedResources())}, nil
+	case MethodListSniffed:
+		return s.ListSniffedResources(), nil
+	case MethodClearSniffed:
+		return map[string]int{"cleared": s.ClearSniffedResources()}, nil
 	case MethodSubmitTask:
 		var spec core.TaskSpec
 		if err := json.Unmarshal(payload, &spec); err != nil {

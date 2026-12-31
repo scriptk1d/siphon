@@ -34,6 +34,7 @@ import (
 	"github.com/scriptk1d/siphon/pkg/crawler"
 	"github.com/scriptk1d/siphon/pkg/engine/segmented"
 	"github.com/scriptk1d/siphon/pkg/engine/stream"
+	"github.com/scriptk1d/siphon/pkg/i18n"
 	"github.com/scriptk1d/siphon/pkg/ipc"
 	"github.com/scriptk1d/siphon/pkg/updater"
 	"github.com/scriptk1d/siphon/pkg/workbench"
@@ -61,10 +62,17 @@ func resolveRunMode(args []string) RunMode {
 		return ModeNativeHost
 	case "--verify-gui":
 		return ModeVerifyGUI
-	case "grab", "mirror", "torrent", "auth", "list", "pause", "resume", "cancel", "status", "install-native-host", "version", "--help", "-h":
+	case "grab", "mirror", "torrent", "auth", "list", "pause", "resume", "cancel", "status", "install-native-host", "export-extension", "version", "--help", "-h":
 		return ModeCLI
 	default:
-		if strings.HasPrefix(strings.ToLower(args[0]), "siphon://") {
+		a0 := strings.ToLower(args[0])
+		if strings.HasPrefix(a0, "chrome-extension://") || strings.Contains(a0, bridge.NativeHostName) {
+			return ModeNativeHost
+		}
+		if len(args) >= 2 && strings.Contains(strings.ToLower(args[1]), "siphon@scriptk1d.github.io") {
+			return ModeNativeHost
+		}
+		if strings.HasPrefix(a0, "siphon://") {
 			return ModeCLI
 		}
 		return ModeWorkbench
@@ -145,6 +153,26 @@ func runDaemon() error {
 }
 
 func runWorkbenchGUI(startupArgs []string) error {
+	// Single-instance check: if a Siphon GUI is already running, wake/focus it and forward any URIs instead of spawning a duplicate.
+	var forwardedURIs []string
+	for _, a := range startupArgs {
+		tr := strings.TrimSpace(a)
+		if tr == "" || tr == "--silent" || tr == "--minimized" {
+			continue
+		}
+		if spec, pErr := bridge.ParseSiphonURI(tr); pErr == nil && spec.URI != "" {
+			forwardedURIs = append(forwardedURIs, spec.URI)
+		} else if strings.HasPrefix(tr, "http://") || strings.HasPrefix(tr, "https://") || strings.HasPrefix(tr, "magnet:?") {
+			forwardedURIs = append(forwardedURIs, tr)
+		}
+	}
+	if existing := ipc.NewClient(""); existing != nil {
+		var actRes ipc.ActivateResult
+		if err := existing.Call(ipc.MethodActivate, ipc.ActivatePayload{URIs: forwardedURIs}, &actRes); err == nil && actRes.HasGUI {
+			return nil
+		}
+	}
+
 	desktop.PrepareLinuxRuntime(desktop.LinuxDesktopEntryOptions{
 		Slug:        appicon.AppReverseID,
 		Name:        "Siphon",
@@ -163,14 +191,19 @@ func runWorkbenchGUI(startupArgs []string) error {
 	// Host the local IPC bus inside the Workbench process if no daemon is running yet.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var ipcSrv *ipc.Server
 	if srv, sErr := ipc.NewServer("", mgr, vault, bt); sErr == nil {
 		srv.SetVersion(updater.AppVersion)
+		ipcSrv = srv
 		go func() { _ = srv.Serve(ctx) }()
 	}
 
 	app, err := workbench.NewApp(mgr, vault, bt, filepath.Join(rtDir, "workbench"))
 	if err != nil {
 		return err
+	}
+	if ipcSrv != nil {
+		app.AttachIPCServer(ipcSrv)
 	}
 	app.SyncAutostartState()
 	go func() {
@@ -223,9 +256,10 @@ func runWorkbenchGUI(startupArgs []string) error {
 
 		// Build system tray icon and context menu before creating the main window so silent launch works cleanly.
 		var win *desktop.Window
+		lang := app.Svc.LangSig.Peek()
 		trayMenu := desktop.NewMenu([]*desktop.MenuItem{
 			{
-				Label: "Show Siphon",
+				Label: i18n.T(lang, "tray.show"),
 				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
 					if win != nil {
 						win.Update(func() { app.ShowFromTray() })
@@ -233,7 +267,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 				},
 			},
 			{
-				Label: "Add Download Task...",
+				Label: i18n.T(lang, "tray.add_task"),
 				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
 					if win != nil {
 						win.Update(func() {
@@ -245,7 +279,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 			},
 			desktop.Separator(),
 			{
-				Label: "Pause All Active",
+				Label: i18n.T(lang, "tray.pause_all"),
 				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
 					app.Svc.RunTaskAction(func() {
 						for _, t := range mgr.List() {
@@ -255,7 +289,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 				},
 			},
 			{
-				Label: "Resume All Paused",
+				Label: i18n.T(lang, "tray.resume_all"),
 				Click: func(_ *desktop.MenuItem, _ *desktop.Window) {
 					app.Svc.RunTaskAction(func() {
 						for _, t := range mgr.List() {
@@ -266,7 +300,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 			},
 			desktop.Separator(),
 			{
-				Label: "Quit Siphon",
+				Label: i18n.T(lang, "tray.quit"),
 				Click: func(_ *desktop.MenuItem, _ *desktop.Window) { quitApp() },
 			},
 		})
@@ -299,6 +333,20 @@ func runWorkbenchGUI(startupArgs []string) error {
 			Content:           ui.View(app.RenderRoot),
 		})
 		app.NativeWin = win
+		if ipcSrv != nil {
+			ipcSrv.SetActivateHandler(func(payload ipc.ActivatePayload) {
+				win.Update(func() {
+					app.ShowFromTray()
+					if payload.OpenDialog {
+						app.Svc.NewDialogOpen.Set(true)
+					}
+					if len(payload.URIs) > 0 {
+						app.SwitchWorkspace(workbench.TabTransfers)
+						app.Svc.RefreshTasks()
+					}
+				})
+			})
+		}
 		app.Svc.SetWindowWake(func() {
 			win.Update(func() {
 				app.Svc.SyncOnUIThread()
@@ -338,13 +386,28 @@ func runCLI(args []string) error {
 		printUsage()
 		return nil
 	case "install-native-host":
-		paths, err := bridge.WriteNativeHostManifests("", "")
+		extID := ""
+		if len(args) > 1 {
+			extID = args[1]
+		}
+		paths, err := bridge.WriteNativeHostManifestsWithExtID("", "", extID)
 		if err != nil {
 			return err
 		}
 		for _, p := range paths {
 			fmt.Println("installed:", p)
 		}
+		return nil
+	case "export-extension":
+		dest := ""
+		if len(args) > 1 {
+			dest = args[1]
+		}
+		dir, err := bridge.ExportBrowserExtension(dest)
+		if err != nil {
+			return err
+		}
+		fmt.Println("exported browser extension:", dir)
 		return nil
 	case "status":
 		cl := ipc.NewClient("")
@@ -531,7 +594,8 @@ Usage:
   siphon auth <add|list> [flags]        Manage saved domain login rules
   siphon list | status                  Inspect active and completed downloads
   siphon pause | resume | cancel <id>   Control a queued or active download
-  siphon install-native-host            Register browser extension Native Messaging bridge`)
+  siphon install-native-host [ext-id]   Register browser extension Native Messaging bridge
+  siphon export-extension [dir]         Export unpacked browser extension for Chrome/Edge/Firefox`)
 }
 
 // runGUIVerificationShots boots the live Workbench with real active/completed transfers,

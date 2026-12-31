@@ -43,9 +43,12 @@ type AppearanceConfig struct {
 	EnableEffects      bool              `json:"enable_effects"`
 	StartupSplash      bool              `json:"startup_splash"`
 	SpeedLimitBPS      int64             `json:"speed_limit_bps,omitempty"`
+	Language           string            `json:"language,omitempty"`
 	AutoIntercept      bool              `json:"auto_intercept"`
 	StreamSniff        bool              `json:"stream_sniff"`
 	ClipWatch          bool              `json:"clip_watch"`
+	MinInterceptMB     int               `json:"min_intercept_mb"`
+	ChromiumExtID      string            `json:"chromium_ext_id,omitempty"`
 	DefaultSaveDir     string            `json:"default_save_dir,omitempty"`
 	DefaultConnections int               `json:"default_connections,omitempty"`
 	MinimizeToTray     bool              `json:"minimize_to_tray"`
@@ -66,6 +69,7 @@ func defaultAppearanceConfig() AppearanceConfig {
 		AutoIntercept:      true,
 		StreamSniff:        true,
 		ClipWatch:          true,
+		MinInterceptMB:     1,
 		DefaultConnections: 8,
 		MinimizeToTray:     true,
 		LaunchAtLogin:      false,
@@ -240,6 +244,15 @@ func (a *App) saveAppearance() {
 		}
 		if a.Svc.ClipWatchSig != nil {
 			cfg.ClipWatch = a.Svc.ClipWatchSig.Peek()
+		}
+		if a.Svc.LangSig != nil {
+			cfg.Language = a.Svc.LangSig.Peek()
+		}
+		if a.Svc.MinInterceptMBSig != nil {
+			cfg.MinInterceptMB = a.Svc.MinInterceptMBSig.Peek()
+		}
+		if a.Svc.ChromiumExtIDSig != nil {
+			cfg.ChromiumExtID = a.Svc.ChromiumExtIDSig.Peek()
 		}
 	}
 	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {

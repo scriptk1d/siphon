@@ -31,15 +31,19 @@ var ErrFrameTooLarge = errors.New("bridge: native messaging frame exceeds 4 MiB 
 
 // NativeBrowserMessage defines the JSON schema exchanged with extensions/webext.
 type NativeBrowserMessage struct {
-	Action    string            `json:"action"` // "ping" | "intercept" | "mirror" | "batch_grab" | "list"
-	URL       string            `json:"url,omitempty"`
-	URLs      []string          `json:"urls,omitempty"`
-	FileName  string            `json:"file_name,omitempty"`
-	Referer   string            `json:"referer,omitempty"`
-	UserAgent string            `json:"user_agent,omitempty"`
-	Cookie    string            `json:"cookie,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	MaxDepth  int               `json:"max_depth,omitempty"`
+	Action            string                `json:"action"` // "ping" | "intercept" | "mirror" | "batch_grab" | "list" | "get_config" | "set_config" | "report_sniffed" | "list_sniffed" | "clear_sniffed" | "activate"
+	URL               string                `json:"url,omitempty"`
+	URLs              []string              `json:"urls,omitempty"`
+	FileName          string                `json:"file_name,omitempty"`
+	Referer           string                `json:"referer,omitempty"`
+	UserAgent         string                `json:"user_agent,omitempty"`
+	Cookie            string                `json:"cookie,omitempty"`
+	Headers           map[string]string     `json:"headers,omitempty"`
+	MaxDepth          int                   `json:"max_depth,omitempty"`
+	AutoIntercept     *bool                 `json:"auto_intercept,omitempty"`
+	StreamSniff       *bool                 `json:"stream_sniff,omitempty"`
+	MinInterceptBytes int64                 `json:"min_intercept_bytes,omitempty"`
+	Resources         []ipc.SniffedResource `json:"resources,omitempty"`
 }
 
 // ReadNativeFrame decodes a 32-bit little-endian length-prefixed JSON message from r.
@@ -93,20 +97,72 @@ func ServeNativeHostLoop(r io.Reader, w io.Writer, ipcClient *ipc.Client) error 
 	}
 }
 
-func dispatchBrowserMessage(msg NativeBrowserMessage, cl *ipc.Client) map[string]any {
-	// Atomically hand off any browser session cookies/headers before submitting transfers.
-	if msg.Cookie != "" || msg.Referer != "" || len(msg.Headers) > 0 {
-		origin := msg.URL
-		if origin == "" && len(msg.URLs) > 0 {
-			origin = msg.URLs[0]
+func validateBrowserURL(raw string, allowMagnet bool) error {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return errors.New("bridge: empty URL")
+	}
+	if allowMagnet && strings.HasPrefix(strings.ToLower(s), "magnet:?") {
+		return nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return errors.New("bridge: malformed URL")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return nil
+	default:
+		return fmt.Errorf("bridge: disallowed URL scheme %q", u.Scheme)
+	}
+}
+
+func sanitizeBrowserHeaders(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		if strings.ContainsAny(k, "\r\n:") || strings.ContainsAny(v, "\r\n") {
+			continue
 		}
-		_ = cl.Call(ipc.MethodHandoffSession, authvault.EphemeralBrowserSession{
-			OriginURL: origin,
-			Referer:   msg.Referer,
-			UserAgent: msg.UserAgent,
-			Cookie:    msg.Cookie,
-			Headers:   msg.Headers,
-		}, nil)
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "", "host", "content-length", "transfer-encoding", "connection", "upgrade", "proxy-authorization":
+			continue
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func isValidChromeExtID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] < 'a' || id[i] > 'p' {
+			return false
+		}
+	}
+	return true
+}
+
+func dispatchBrowserMessage(msg NativeBrowserMessage, cl *ipc.Client) map[string]any {
+	safeHeaders := sanitizeBrowserHeaders(msg.Headers)
+	// Only hand off ephemeral browser session cookies/headers for explicit transfer actions on validated http(s) URLs.
+	if (msg.Action == "intercept" || msg.Action == "mirror") && (msg.Cookie != "" || msg.Referer != "" || len(safeHeaders) > 0) {
+		if validateBrowserURL(msg.URL, false) == nil {
+			_ = cl.Call(ipc.MethodHandoffSession, authvault.EphemeralBrowserSession{
+				OriginURL: msg.URL,
+				Referer:   msg.Referer,
+				UserAgent: msg.UserAgent,
+				Cookie:    msg.Cookie,
+				Headers:   safeHeaders,
+			}, nil)
+		}
 	}
 
 	switch msg.Action {
@@ -117,24 +173,30 @@ func dispatchBrowserMessage(msg NativeBrowserMessage, cl *ipc.Client) map[string
 		}
 		return map[string]any{"ok": true, "status": pr}
 	case "intercept":
+		if err := validateBrowserURL(msg.URL, true); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
 		var snap core.TaskStatusSnapshot
 		err := cl.Call(ipc.MethodSubmitTask, core.TaskSpec{
-			URI:           msg.URL,
-			FileName:      msg.FileName,
-			EphemeralHdrs: msg.Headers,
+			URI:           strings.TrimSpace(msg.URL),
+			FileName:      core.SanitizeFileName(msg.FileName, ""),
+			EphemeralHdrs: safeHeaders,
 		}, &snap)
 		if err != nil {
 			return map[string]any{"ok": false, "error": err.Error()}
 		}
 		return map[string]any{"ok": true, "task": snap}
 	case "mirror":
+		if err := validateBrowserURL(msg.URL, false); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
 		var snap core.TaskStatusSnapshot
 		err := cl.Call(ipc.MethodSubmitTask, core.TaskSpec{
-			URI:           msg.URL,
+			URI:           strings.TrimSpace(msg.URL),
 			Protocol:      core.ProtocolSiteMirror,
-			MaxDepth:      max(1, msg.MaxDepth),
+			MaxDepth:      max(1, min(msg.MaxDepth, 5)),
 			BundleArchive: true,
-			EphemeralHdrs: msg.Headers,
+			EphemeralHdrs: safeHeaders,
 		}, &snap)
 		if err != nil {
 			return map[string]any{"ok": false, "error": err.Error()}
@@ -143,10 +205,10 @@ func dispatchBrowserMessage(msg NativeBrowserMessage, cl *ipc.Client) map[string
 	case "batch_grab":
 		submitted := 0
 		for _, u := range msg.URLs {
-			if strings.TrimSpace(u) == "" {
+			if validateBrowserURL(u, true) != nil {
 				continue
 			}
-			if cl.Call(ipc.MethodSubmitTask, core.TaskSpec{URI: u}, nil) == nil {
+			if cl.Call(ipc.MethodSubmitTask, core.TaskSpec{URI: strings.TrimSpace(u)}, nil) == nil {
 				submitted++
 			}
 		}
@@ -157,6 +219,54 @@ func dispatchBrowserMessage(msg NativeBrowserMessage, cl *ipc.Client) map[string
 			return map[string]any{"ok": false, "error": err.Error()}
 		}
 		return map[string]any{"ok": true, "tasks": list}
+	case "get_config":
+		var cfg ipc.CaptureConfig
+		if err := cl.Call(ipc.MethodGetCaptureConfig, nil, &cfg); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "config": cfg}
+	case "set_config":
+		var cur ipc.CaptureConfig
+		_ = cl.Call(ipc.MethodGetCaptureConfig, nil, &cur)
+		if msg.AutoIntercept != nil {
+			cur.AutoIntercept = *msg.AutoIntercept
+		}
+		if msg.StreamSniff != nil {
+			cur.StreamSniff = *msg.StreamSniff
+		}
+		if msg.MinInterceptBytes > 0 {
+			cur.MinInterceptBytes = msg.MinInterceptBytes
+		}
+		var out ipc.CaptureConfig
+		if err := cl.Call(ipc.MethodSetCaptureConfig, cur, &out); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "config": out}
+	case "report_sniffed":
+		var res map[string]int
+		err := cl.Call(ipc.MethodReportSniffed, map[string]any{"resources": msg.Resources}, &res)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "result": res}
+	case "list_sniffed":
+		var items []ipc.SniffedResource
+		if err := cl.Call(ipc.MethodListSniffed, nil, &items); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "resources": items}
+	case "clear_sniffed":
+		var res map[string]int
+		if err := cl.Call(ipc.MethodClearSniffed, nil, &res); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "result": res}
+	case "activate":
+		var act ipc.ActivateResult
+		if err := cl.Call(ipc.MethodActivate, ipc.ActivatePayload{}, &act); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "activate": act}
 	default:
 		return map[string]any{"ok": false, "error": "unsupported action: " + msg.Action}
 	}
@@ -169,12 +279,12 @@ func ParseSiphonURI(raw string) (core.TaskSpec, error) {
 		return core.TaskSpec{}, errors.New("bridge: not a siphon:// URI")
 	}
 	target := u.Query().Get("url")
-	if target == "" {
-		return core.TaskSpec{}, errors.New("bridge: siphon:// URI missing url query parameter")
+	if err := validateBrowserURL(target, !strings.EqualFold(u.Host, "mirror")); err != nil {
+		return core.TaskSpec{}, err
 	}
 	spec := core.TaskSpec{
-		URI:      target,
-		FileName: u.Query().Get("name"),
+		URI:      strings.TrimSpace(target),
+		FileName: core.SanitizeFileName(u.Query().Get("name"), ""),
 	}
 	if strings.EqualFold(u.Host, "mirror") {
 		spec.Protocol = core.ProtocolSiteMirror
@@ -185,6 +295,12 @@ func ParseSiphonURI(raw string) (core.TaskSpec, error) {
 
 // WriteNativeHostManifests installs Chromium and Firefox Native Messaging manifests pointing to execPath.
 func WriteNativeHostManifests(execPath, targetBaseDir string) ([]string, error) {
+	return WriteNativeHostManifestsWithExtID(execPath, targetBaseDir, "")
+}
+
+// WriteNativeHostManifestsWithExtID installs Chromium-family and Firefox Native Messaging manifests.
+// When chromiumExtID is provided, it is included in allowed_origins so an unpacked local extension can connect.
+func WriteNativeHostManifestsWithExtID(execPath, targetBaseDir, chromiumExtID string) ([]string, error) {
 	if execPath == "" {
 		var err error
 		execPath, err = os.Executable()
@@ -210,16 +326,23 @@ func WriteNativeHostManifests(execPath, targetBaseDir string) ([]string, error) 
 			dirs = []string{
 				filepath.Join(home, "Library/Application Support/Google/Chrome/NativeMessagingHosts"),
 				filepath.Join(home, "Library/Application Support/Chromium/NativeMessagingHosts"),
+				filepath.Join(home, "Library/Application Support/Microsoft Edge/NativeMessagingHosts"),
+				filepath.Join(home, "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts"),
 				filepath.Join(home, "Library/Application Support/Mozilla/NativeMessagingHosts"),
 			}
 		case "linux":
 			dirs = []string{
 				filepath.Join(home, ".config/google-chrome/NativeMessagingHosts"),
 				filepath.Join(home, ".config/chromium/NativeMessagingHosts"),
+				filepath.Join(home, ".config/microsoft-edge/NativeMessagingHosts"),
+				filepath.Join(home, ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts"),
 				filepath.Join(home, ".mozilla/native-messaging-hosts"),
 			}
 		default:
-			dirs = []string{filepath.Join(ipc.RuntimeDir(), "native-host")}
+			dirs = []string{
+				filepath.Join(ipc.RuntimeDir(), "native-host", "chromium"),
+				filepath.Join(ipc.RuntimeDir(), "native-host", "firefox"),
+			}
 		}
 	}
 
@@ -238,12 +361,26 @@ func WriteNativeHostManifests(execPath, targetBaseDir string) ([]string, error) 
 		if isFirefox {
 			manifest["allowed_extensions"] = []string{"siphon@scriptk1d.github.io"}
 		} else {
-			manifest["allowed_origins"] = []string{"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"}
+			origins := []string{"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"}
+			rawID := strings.TrimSpace(chromiumExtID)
+			rawID = strings.TrimPrefix(rawID, "chrome-extension://")
+			rawID = strings.Trim(rawID, "/")
+			if isValidChromeExtID(rawID) {
+				origins = []string{"chrome-extension://" + rawID + "/"}
+			}
+			manifest["allowed_origins"] = origins
 		}
 		raw, _ := json.MarshalIndent(manifest, "", "  ")
 		outFile := filepath.Join(dir, NativeHostName+".json")
 		if os.WriteFile(outFile, raw, 0o644) == nil {
 			written = append(written, outFile)
+			if runtime.GOOS == "windows" && targetBaseDir == "" {
+				if isFirefox {
+					registerWindowsNativeHostRegistry("", outFile)
+				} else {
+					registerWindowsNativeHostRegistry(outFile, "")
+				}
+			}
 		}
 	}
 	return written, nil
