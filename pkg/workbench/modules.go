@@ -526,7 +526,7 @@ func (a *App) RenderRoot() {
 							).OnClick(func() {
 								a.ToggleLightDark()
 							}).Children(func() {
-								ui.Box().Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Text)).Children(func() { ui.Icon(ic) })
+								ui.Icon(ic).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Palette.Text))
 								ui.Text(tip).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted))
 							})
 						})
@@ -643,9 +643,7 @@ func (a *App) renderSlimPrimaryRail() {
 							s.Background(tileBg),
 							s.Hover(s.Background(s.Palette.Accent.Alpha(0.10))),
 						).Children(func() {
-							ui.Box().Style(s.Width(19), s.Height(19), s.TextColor(fg)).Children(func() {
-								ui.Icon(item.Icon)
-							})
+							ui.Icon(item.Icon).Style(s.Width(19), s.Height(19), s.Shrink(0), s.TextColor(fg))
 							ui.Text(item.ShortLabel).Style(
 								s.FontSize(9.5),
 								s.FontWeight(s.Semibold),
@@ -680,9 +678,7 @@ func (a *App) renderSlimPrimaryRail() {
 				).OnClick(func() {
 					a.Svc.NewDialogOpen.Set(true)
 				}).Children(func() {
-					ui.Box().Style(s.Width(18), s.Height(18), s.TextColor(s.Hex("#ffffff"))).Children(func() {
-						ui.Icon(icons.Plus)
-					})
+					ui.Icon(icons.Plus).Style(s.Width(18), s.Height(18), s.Shrink(0), s.TextColor(s.Hex("#ffffff")))
 				})
 			})
 
@@ -699,7 +695,7 @@ func (a *App) renderSlimPrimaryRail() {
 						s.Cursor(s.CursorPointer),
 						s.Hover(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text)),
 					).OnClick(onClick).Children(func() {
-						ui.Box().Style(s.Width(16), s.Height(16)).Children(func() { ui.Icon(ic) })
+						ui.Icon(ic).Style(s.Width(16), s.Height(16), s.Shrink(0))
 					})
 				})
 			}
@@ -745,7 +741,7 @@ func (a *App) renderQuickDropOverlay() {
 					s.Background(s.Palette.Accent.Alpha(0.16)),
 					s.TextColor(s.Palette.Accent),
 				).Children(func() {
-					ui.Box().Style(s.Width(15), s.Height(15)).Children(func() { ui.Icon(IconDropTarget) })
+					ui.Icon(IconDropTarget).Style(s.Width(15), s.Height(15), s.Shrink(0))
 				})
 				ui.Text("Quick Drop Zone").Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			})

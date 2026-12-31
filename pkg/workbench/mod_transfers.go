@@ -94,9 +94,7 @@ func (m *transfersModule) Register(k *wb.Kernel) error {
 								openTransfersTab(k)
 							}).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-									ui.Box().Style(s.Width(14), s.Height(14), s.TextColor(fg)).Children(func() {
-										ui.Icon(cat.Icon)
-									})
+									ui.Icon(cat.Icon).Style(s.Width(14), s.Height(14), s.Shrink(0), s.TextColor(fg))
 									ui.Text(cat.Label).Style(s.FontSize(11.5), s.FontWeight(fw), s.TextColor(fg))
 								})
 								if cnt > 0 {
@@ -447,7 +445,7 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 					s.BorderColor(kindAccent.Alpha(0.32)),
 					s.TextColor(kindAccent),
 				).Children(func() {
-					ui.Box().Style(s.Width(21), s.Height(21)).Children(func() { ui.Icon(fileIcon) })
+					ui.Icon(fileIcon).Style(s.Width(21), s.Height(21), s.Shrink(0))
 				})
 
 				ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
@@ -590,7 +588,7 @@ func cardIconActionBtn(ic *ui.SVG, tint s.Color, rad float32, onClick func()) {
 		s.Cursor(s.CursorPointer),
 		s.Hover(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.12))),
 	).OnClick(onClick).Children(func() {
-		ui.Box().Style(s.Width(14), s.Height(14)).Children(func() { ui.Icon(ic) })
+		ui.Icon(ic).Style(s.Width(14), s.Height(14), s.Shrink(0))
 	})
 }
 

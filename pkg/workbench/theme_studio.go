@@ -358,9 +358,9 @@ func (a *App) renderThemeStudioCard() {
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 									ui.Text(preset.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.SingleLine(true))
 									if preset.IsLight {
-										ui.Box().Style(s.Width(13), s.Height(13), s.TextColor(s.Hex("#f59e0b"))).Children(func() { ui.Icon(IconSun) })
+										ui.Icon(IconSun).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Hex("#f59e0b")))
 									} else {
-										ui.Box().Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted)).Children(func() { ui.Icon(IconMoon) })
+										ui.Icon(IconMoon).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 									}
 								})
 							})

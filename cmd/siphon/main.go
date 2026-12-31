@@ -151,7 +151,6 @@ func runWorkbenchGUI(startupArgs []string) error {
 		Categories:  "Network;FileTransfer;Utility;",
 	})
 	desktop.App.SetName("Siphon")
-	appicon.BootstrapAppIcon()
 
 	rtDir := ipc.RuntimeDir()
 	mgr, vault, bt, err := buildEngineStack(rtDir, "")
@@ -183,6 +182,7 @@ func runWorkbenchGUI(startupArgs []string) error {
 	}
 
 	desktop.App.WhenReady(func() {
+		appicon.BootstrapAppIcon()
 		win := desktop.NewWindow(desktop.WindowOptions{
 			Title:             "Siphon",
 			Width:             1280,

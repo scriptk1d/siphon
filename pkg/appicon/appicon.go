@@ -70,7 +70,7 @@ func Bitmap64() *ui.Bitmap {
 	return bmp64
 }
 
-// BootstrapAppIcon seeds desktop and dock icon metadata at process startup.
+// BootstrapAppIcon seeds desktop and dock icon metadata once the desktop runtime is ready (WhenReady).
 func BootstrapAppIcon() {
 	_ = desktop.App.Dock.SetIcon(embeddedPNG256)
 }
