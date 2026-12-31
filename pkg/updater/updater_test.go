@@ -6,8 +6,10 @@ package updater
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -95,5 +97,42 @@ func TestCheckLatestAndStrictArchFiltering(t *testing.T) {
 		if c.Asset.Name != "siphon-v0.1.2-linux-amd64.tar.gz" {
 			t.Fatalf("foreign architecture asset leaked into linux/amd64 candidates: %s", c.Asset.Name)
 		}
+	}
+}
+
+func TestApplySiphonUpdateRPMUsesNoSignatureAndSurfacesStderr(t *testing.T) {
+	var captured string
+	dl := DownloadedUpdate{
+		Version:   "0.1.5",
+		Format:    FormatRPM,
+		LocalPath: "/tmp/siphon-v0.1.5-linux-amd64.rpm",
+		Env:       RuntimeEnv{GOOS: "linux", GOARCH: "amd64", ExecutablePath: "/opt/siphon/siphon", Method: InstallRPM},
+	}
+	res, err := ApplySiphonUpdate(context.Background(), dl, ApplyOptions{
+		AllowDowngrade: true,
+		PrivilegedRunner: func(_ context.Context, script string, _ string) (string, error) {
+			captured = script
+			return "", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplySiphonUpdate RPM failed: %v", err)
+	}
+	if res.RelaunchBin != "/opt/siphon/siphon" {
+		t.Fatalf("unexpected RelaunchBin: %s", res.RelaunchBin)
+	}
+	for _, want := range []string{"rpm -Uvh", "--nosignature", "--nodigest", "--replacepkgs", "--oldpackage", "'/tmp/siphon-v0.1.5-linux-amd64.rpm'"} {
+		if !strings.Contains(captured, want) {
+			t.Fatalf("expected %q in rpm command, got: %s", want, captured)
+		}
+	}
+
+	_, err = ApplySiphonUpdate(context.Background(), dl, ApplyOptions{
+		PrivilegedRunner: func(_ context.Context, _ string, _ string) (string, error) {
+			return "error: Failed dependencies:\n\tlibfoo.so is needed", errors.New("exit status 2")
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "Failed dependencies") {
+		t.Fatalf("expected stderr details in error, got: %v", err)
 	}
 }

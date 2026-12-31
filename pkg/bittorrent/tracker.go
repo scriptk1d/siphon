@@ -63,10 +63,10 @@ func (p PeerAddr) Valid() bool {
 	return len(p.IP) > 0 && !p.IP.IsUnspecified() && p.Port > 0
 }
 
-// GeneratePeerID creates a standard 20-byte BitTorrent peer ID with Siphon prefix (-SP0150-).
+// GeneratePeerID creates a standard 20-byte BitTorrent peer ID with Siphon prefix (-SP0160-).
 func GeneratePeerID() [20]byte {
 	var id [20]byte
-	copy(id[:8], "-SP0150-")
+	copy(id[:8], "-SP0160-")
 	_, _ = rand.Read(id[8:])
 	return id
 }

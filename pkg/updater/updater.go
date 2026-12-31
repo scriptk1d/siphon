@@ -22,7 +22,7 @@ import (
 )
 
 // AppVersion is the current Siphon semantic version (overridable at build time via -ldflags -X).
-var AppVersion = "0.1.5"
+var AppVersion = "0.1.6"
 
 const (
 	AppName           = "Siphon"
@@ -174,7 +174,56 @@ func NewSiphonController(currentVersion string) *Controller {
 	return ctrl
 }
 
-// ApplySiphonUpdate installs a verified update package, extending nothing/updater with macOS DMG/App support.
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
+}
+
+func resolveTargetExe(dl DownloadedUpdate, opts ApplyOptions) string {
+	targetExe := CleanExecutablePath(dl.Env.ExecutablePath)
+	if targetExe == "" {
+		if exe, err := os.Executable(); err == nil {
+			targetExe = CleanExecutablePath(exe)
+		}
+	}
+	if strings.TrimSpace(opts.TargetInstallDir) != "" && targetExe != "" {
+		targetExe = filepath.Join(strings.TrimSpace(opts.TargetInstallDir), filepath.Base(targetExe))
+	}
+	return targetExe
+}
+
+func formatPrivilegedErr(out string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 126 {
+		return errors.New("authentication canceled by user")
+	}
+	msg := strings.TrimSpace(out)
+	if msg == "" {
+		return err
+	}
+	lines := strings.Split(msg, "\n")
+	var kept []string
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if t != "" {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) > 3 {
+		kept = kept[len(kept)-3:]
+	}
+	summary := strings.Join(kept, " | ")
+	if len(summary) > 240 {
+		summary = summary[:240] + "..."
+	}
+	return fmt.Errorf("%v: %s", err, summary)
+}
+
+// ApplySiphonUpdate installs a verified update package, extending nothing/updater with unsigned-RPM
+// compatibility (RPM 6.0 / Fedora 42+ enforces OpenPGP signature checks unless --nosignature is passed,
+// while Siphon already verifies SHA256SUMS.txt), detailed stderr reporting, and macOS DMG/App support.
 func ApplySiphonUpdate(ctx context.Context, dl DownloadedUpdate, opts ApplyOptions) (ApplyResult, error) {
 	if opts.BinaryName == "" {
 		opts.BinaryName = DefaultRepo
@@ -182,7 +231,30 @@ func ApplySiphonUpdate(ctx context.Context, dl DownloadedUpdate, opts ApplyOptio
 	if opts.PrivilegedRunner == nil {
 		opts.PrivilegedRunner = runPrivilegedScript
 	}
+	targetExe := resolveTargetExe(dl, opts)
 	switch dl.Format {
+	case FormatRPM:
+		if opts.PrivilegedRunner == nil {
+			return ApplyResult{}, ErrElevationRequired
+		}
+		flags := "-Uvh --nosignature --nodigest --replacepkgs"
+		if opts.AllowDowngrade {
+			flags += " --oldpackage"
+		}
+		script := fmt.Sprintf("rpm %s %s", flags, shellSingleQuote(dl.LocalPath))
+		if out, err := opts.PrivilegedRunner(ctx, script, opts.SudoPassword); err != nil {
+			return ApplyResult{}, formatPrivilegedErr(out, err)
+		}
+		return ApplyResult{RelaunchBin: targetExe, Summary: "RPM package installed"}, nil
+	case FormatDEB:
+		if opts.PrivilegedRunner == nil {
+			return ApplyResult{}, ErrElevationRequired
+		}
+		script := fmt.Sprintf("dpkg -i --force-overwrite %s || apt-get install -f -y", shellSingleQuote(dl.LocalPath))
+		if out, err := opts.PrivilegedRunner(ctx, script, opts.SudoPassword); err != nil {
+			return ApplyResult{}, formatPrivilegedErr(out, err)
+		}
+		return ApplyResult{RelaunchBin: targetExe, Summary: "DEB package installed"}, nil
 	case FormatDMG:
 		if runtime.GOOS == "darwin" {
 			cmd := exec.Command("open", dl.LocalPath)
@@ -232,12 +304,12 @@ func runPrivilegedScript(ctx context.Context, script string, sudoPassword string
 		cmd := exec.CommandContext(ctx, "sudo", "-S", "sh", "-c", script)
 		cmd.Stdin = strings.NewReader(sudoPassword + "\n")
 		out, err := cmd.CombinedOutput()
-		return string(out), err
+		return string(out), formatPrivilegedErr(string(out), err)
 	}
 	if pkexecPath, err := exec.LookPath("pkexec"); err == nil {
 		cmd := exec.CommandContext(ctx, pkexecPath, "sh", "-c", script)
 		out, runErr := cmd.CombinedOutput()
-		return string(out), runErr
+		return string(out), formatPrivilegedErr(string(out), runErr)
 	}
 	return "", ErrElevationRequired
 }

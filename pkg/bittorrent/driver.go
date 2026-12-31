@@ -12,7 +12,11 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/anacrolix/torrent"
+	"golang.org/x/time/rate"
 
 	"github.com/scriptk1d/siphon/pkg/authvault"
 	"github.com/scriptk1d/siphon/pkg/core"
@@ -22,8 +26,11 @@ const maxMetainfoBytes = 32 * 1024 * 1024 // 32 MiB ceiling on .torrent files
 
 // Driver implements BitTorrent v1/v2 metainfo inspection, magnet parsing, and streaming BEP-19 WebSeed piece-verified swarming.
 type Driver struct {
-	client *http.Client
-	vault  *authvault.Vault
+	client    *http.Client
+	vault     *authvault.Vault
+	btMu      sync.Mutex
+	btClient  *torrent.Client
+	dlLimiter *rate.Limiter
 }
 
 // NewDriver constructs a BitTorrent and Magnet swarm driver.

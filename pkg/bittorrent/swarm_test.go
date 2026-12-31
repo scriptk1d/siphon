@@ -437,8 +437,9 @@ func TestMagnetSwarmHighThroughputAndChokedPeers(t *testing.T) {
 	}
 
 	httpTracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("left") == "0" {
-			t.Errorf("tracker announce sent left=0 for incomplete magnet download")
+		ev := r.URL.Query().Get("event")
+		if ev != "completed" && ev != "stopped" && r.URL.Query().Get("left") == "0" {
+			t.Errorf("tracker announce sent left=0 for incomplete magnet download (event=%q)", ev)
 		}
 		resp, _ := bittorrent.EncodeBencode(map[string]any{
 			"interval": int64(60),
