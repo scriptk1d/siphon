@@ -6,6 +6,7 @@ package workbench
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/scriptk1d/nothing/badge"
@@ -105,34 +106,49 @@ func renderTorrentsWorkspace(k *wb.Kernel) {
 					})
 				})
 				ui.Dynamic(func() {
-					if sv.TorrentInspectingSig.Get() {
-						button.Secondary("Inspecting...", func() {})
-					} else {
-						button.Secondary("Inspect Metadata", inspectNow)
-					}
-				})
-				button.Primary("Start Swarm Download", func() {
-					var selected []int
-					if curMeta := metaSig.Peek(); curMeta != nil {
-						for idx, f := range curMeta.Files {
-							if f.Selected {
-								selected = append(selected, idx)
-							}
-						}
-					}
-					snap, err := sv.Mgr.Submit(core.TaskSpec{
-						URI:           uriSig.Peek(),
-						Protocol:      core.ProtocolBitTorrent,
-						SelectedFiles: selected,
+					inspecting := sv.TorrentInspectingSig.Get()
+					emptyURI := strings.TrimSpace(uriSig.Get()) == ""
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						button.Render(button.Options{
+							Label:          "Inspect Metadata",
+							LoadingLabel:   "Inspecting...",
+							LoadingTooltip: "Resolving torrent or magnet metadata...",
+							Loading:        inspecting,
+							Disabled:       emptyURI,
+							DisabledReason: "Paste a magnet URI or select a .torrent file first",
+							Variant:        button.VariantSecondary,
+							OnClick:        inspectNow,
+						})
+						button.Render(button.Options{
+							Label:          "Start Swarm Download",
+							Disabled:       emptyURI,
+							DisabledReason: "Paste a magnet URI or select a .torrent file first",
+							Variant:        button.VariantPrimary,
+							OnClick: func() {
+								var selected []int
+								if curMeta := metaSig.Peek(); curMeta != nil {
+									for idx, f := range curMeta.Files {
+										if f.Selected {
+											selected = append(selected, idx)
+										}
+									}
+								}
+								snap, err := sv.Mgr.Submit(core.TaskSpec{
+									URI:           uriSig.Peek(),
+									Protocol:      core.ProtocolBitTorrent,
+									SelectedFiles: selected,
+								})
+								if err != nil {
+									sv.Toast.Push("Failed to Add Swarm", err.Error(), feedback.ToneDanger)
+									return
+								}
+								sv.SelectedTaskSig.Set(snap.Spec.ID)
+								sv.RefreshTasks()
+								openTransfersTab(k)
+								sv.Toast.Push("Swarm Added", snap.ResolvedName, feedback.ToneSuccess)
+							},
+						})
 					})
-					if err != nil {
-						sv.Toast.Push("Failed to Add Swarm", err.Error(), feedback.ToneDanger)
-						return
-					}
-					sv.SelectedTaskSig.Set(snap.Spec.ID)
-					sv.RefreshTasks()
-					openTransfersTab(k)
-					sv.Toast.Push("Swarm Added", snap.ResolvedName, feedback.ToneSuccess)
 				})
 			})
 		})

@@ -72,19 +72,28 @@ func (a *App) renderQuickDropOverlay() {
 					}
 				})
 			})
-			button.Primary("Start Instant Download", func() {
-				u := strings.TrimSpace(dropURL.Peek())
-				if u == "" {
-					return
-				}
-				if _, err := a.Svc.Mgr.Submit(core.TaskSpec{URI: u, MaxConnections: 8}); err != nil {
-					a.Svc.Toast.Push("Submission Failed", err.Error(), feedback.ToneDanger)
-				} else {
-					dropURL.Set("")
-					a.Svc.RefreshTasks()
-					a.SwitchWorkspace(TabTransfers)
-					a.Svc.Toast.Push("Task Added", "High-speed transfer started", feedback.ToneSuccess)
-				}
+			ui.Dynamic(func() {
+				empty := strings.TrimSpace(dropURL.Get()) == ""
+				button.Render(button.Options{
+					Label:          "Start Instant Download",
+					Variant:        button.VariantPrimary,
+					Disabled:       empty,
+					DisabledReason: "Paste a link or select a .torrent file first",
+					OnClick: func() {
+						u := strings.TrimSpace(dropURL.Peek())
+						if u == "" {
+							return
+						}
+						if _, err := a.Svc.Mgr.Submit(core.TaskSpec{URI: u, MaxConnections: 8}); err != nil {
+							a.Svc.Toast.Push("Submission Failed", err.Error(), feedback.ToneDanger)
+						} else {
+							dropURL.Set("")
+							a.Svc.RefreshTasks()
+							a.SwitchWorkspace(TabTransfers)
+							a.Svc.Toast.Push("Task Added", "High-speed transfer started", feedback.ToneSuccess)
+						}
+					},
+				})
 			})
 		})
 	})
@@ -159,9 +168,12 @@ func (a *App) renderNewDownloadModal() {
 						})
 					})
 					ui.Box().Style(s.Width(0), s.Grow(2)).Children(func() {
-						input.Field("Expected SHA-256 Checksum (Optional)", "Verified automatically on finish", "", func() {
-							input.Text(a.NewSHA256Sig, input.TextOptions{
-								Placeholder: "64-character hex digest",
+						ui.Dynamic(func() {
+							shaErr := validateSHA256Input(a.NewSHA256Sig.Get())
+							input.Field("Expected SHA-256 Checksum (Optional)", "Verified automatically on finish", shaErr, func() {
+								input.Text(a.NewSHA256Sig, input.TextOptions{
+									Placeholder: "64-character hex digest",
+								})
 							})
 						})
 					})
@@ -170,56 +182,72 @@ func (a *App) renderNewDownloadModal() {
 		},
 		Footer: func() {
 			button.Secondary("Cancel", func() { a.Svc.NewDialogOpen.Set(false) })
-			button.Primary("Submit Task", func() {
-				lines := strings.Split(a.NewURLSig.Peek(), "\n")
-				var urls []string
-				for _, ln := range lines {
-					if u := strings.TrimSpace(ln); u != "" {
-						urls = append(urls, u)
-					}
+			ui.Dynamic(func() {
+				noLinks := strings.TrimSpace(a.NewURLSig.Get()) == ""
+				shaErr := validateSHA256Input(a.NewSHA256Sig.Get())
+				disReason := ""
+				if noLinks {
+					disReason = "Paste at least one download URL or magnet link first"
+				} else if shaErr != "" {
+					disReason = shaErr
 				}
-				if len(urls) == 0 {
-					a.Svc.Toast.Push("Empty Link", "Paste at least one download URL or magnet link", feedback.ToneWarning)
-					return
-				}
-				var lastID, lastName string
-				added := 0
-				for _, u := range urls {
-					fn := ""
-					sha := ""
-					if len(urls) == 1 {
-						fn = a.NewFileNameSig.Peek()
-						sha = a.NewSHA256Sig.Peek()
-					}
-					snap, err := a.Svc.Mgr.Submit(core.TaskSpec{
-						URI:            u,
-						SaveDir:        a.NewSaveDirSig.Peek(),
-						FileName:       fn,
-						ExpectedSHA256: sha,
-						MaxConnections: a.NewConnSig.Peek(),
-					})
-					if err != nil {
-						a.Svc.Toast.Push("Cannot Add Link", err.Error(), feedback.ToneDanger)
-						continue
-					}
-					added++
-					lastID = snap.Spec.ID
-					lastName = snap.ResolvedName
-				}
-				if added > 0 {
-					a.NewURLSig.Set("")
-					a.NewFileNameSig.Set("")
-					a.NewSHA256Sig.Set("")
-					a.Svc.NewDialogOpen.Set(false)
-					a.Svc.SelectedTaskSig.Set(lastID)
-					a.Svc.RefreshTasks()
-					a.SwitchWorkspace(TabTransfers)
-					if added == 1 {
-						a.Svc.Toast.Push("Download Started", lastName, feedback.ToneSuccess)
-					} else {
-						a.Svc.Toast.Push("Batch Queued", fmt.Sprintf("Started %d downloads", added), feedback.ToneSuccess)
-					}
-				}
+				button.Render(button.Options{
+					Label:          "Submit Task",
+					Variant:        button.VariantPrimary,
+					Disabled:       noLinks || shaErr != "",
+					DisabledReason: disReason,
+					OnClick: func() {
+						lines := strings.Split(a.NewURLSig.Peek(), "\n")
+						var urls []string
+						for _, ln := range lines {
+							if u := strings.TrimSpace(ln); u != "" {
+								urls = append(urls, u)
+							}
+						}
+						if len(urls) == 0 {
+							a.Svc.Toast.Push("Empty Link", "Paste at least one download URL or magnet link", feedback.ToneWarning)
+							return
+						}
+						var lastID, lastName string
+						added := 0
+						for _, u := range urls {
+							fn := ""
+							sha := ""
+							if len(urls) == 1 {
+								fn = a.NewFileNameSig.Peek()
+								sha = a.NewSHA256Sig.Peek()
+							}
+							snap, err := a.Svc.Mgr.Submit(core.TaskSpec{
+								URI:            u,
+								SaveDir:        a.NewSaveDirSig.Peek(),
+								FileName:       fn,
+								ExpectedSHA256: sha,
+								MaxConnections: a.NewConnSig.Peek(),
+							})
+							if err != nil {
+								a.Svc.Toast.Push("Cannot Add Link", err.Error(), feedback.ToneDanger)
+								continue
+							}
+							added++
+							lastID = snap.Spec.ID
+							lastName = snap.ResolvedName
+						}
+						if added > 0 {
+							a.NewURLSig.Set("")
+							a.NewFileNameSig.Set("")
+							a.NewSHA256Sig.Set("")
+							a.Svc.NewDialogOpen.Set(false)
+							a.Svc.SelectedTaskSig.Set(lastID)
+							a.Svc.RefreshTasks()
+							a.SwitchWorkspace(TabTransfers)
+							if added == 1 {
+								a.Svc.Toast.Push("Download Started", lastName, feedback.ToneSuccess)
+							} else {
+								a.Svc.Toast.Push("Batch Queued", fmt.Sprintf("Started %d downloads", added), feedback.ToneSuccess)
+							}
+						}
+					},
+				})
 			})
 		},
 	})

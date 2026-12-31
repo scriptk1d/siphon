@@ -82,6 +82,8 @@ type Services struct {
 	NewDialogOpen        *ui.Signal[bool]
 	AboutDialogOpen      *ui.Signal[bool]
 	DropZoneOpen         *ui.Signal[bool]
+	RecentNotifOpen      *ui.Signal[bool]
+	Confirm              *ConfirmActionState
 	AutoInterceptSig     *ui.Signal[bool]
 	StreamSniffSig       *ui.Signal[bool]
 	ClipWatchSig         *ui.Signal[bool]
@@ -370,6 +372,8 @@ func NewApp(mgr *core.Manager, vault *authvault.Vault, bt *bittorrent.Driver, st
 		NewDialogOpen:        ui.NewSignal(false),
 		AboutDialogOpen:      ui.NewSignal(false),
 		DropZoneOpen:         ui.NewSignal(false),
+		RecentNotifOpen:      ui.NewSignal(false),
+		Confirm:              newConfirmActionState(),
 		AutoInterceptSig:     ui.NewSignal(true),
 		StreamSniffSig:       ui.NewSignal(true),
 		ClipWatchSig:         ui.NewSignal(true),
@@ -583,13 +587,10 @@ func (a *App) HandleWindowClose() {
 		a.NativeWin.Hide()
 		return
 	}
-	if a.OnRequestQuit != nil {
-		a.OnRequestQuit()
+	if !a.RequestCloseWithGuard() {
 		return
 	}
-	if a.NativeWin != nil {
-		a.NativeWin.Close()
-	}
+	a.forceQuitNow()
 }
 
 // SwitchWorkspace opens and focuses one of the 5 unified primary views.
@@ -768,6 +769,7 @@ func (a *App) RenderRoot() {
 							})
 						})
 
+						a.renderRecentNotificationsPill()
 						// Quick Sun/Moon theme switch pill
 						ui.Dynamic(func() {
 							isLight := a.IsLightSig.Get()
@@ -845,6 +847,8 @@ func (a *App) RenderRoot() {
 		// 4. Modals & Command Palette
 		a.renderNewDownloadModal()
 		a.renderAboutModal()
+		a.renderRecentNotificationsModal()
+		a.renderConfirmActionModal()
 		a.mountCommandPalette()
 		feedback.RenderToastViewport(a.Svc.Toast)
 

@@ -187,7 +187,7 @@ func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *b
 		endpoint:   endpoint,
 		realSocket: realSocket,
 		token:      tok,
-		version:    "0.1.6",
+		version:    "0.1.7",
 		mgr:        mgr,
 		vault:      vault,
 		bt:         bt,

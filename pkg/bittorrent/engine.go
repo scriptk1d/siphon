@@ -118,7 +118,7 @@ func newProductionTorrentClient(dlLimiter *rate.Limiter, localOnly bool) (*torre
 		PieceCompletion: storage.NewMapPieceCompletion(),
 		DisableMmap:     true,
 	})
-	cfg.Bep20 = "-SP0160-"
+	cfg.Bep20 = "-SP0170-"
 	cfg.DisableWebtorrent = true
 	cfg.NoUpload = false
 	cfg.Seed = false

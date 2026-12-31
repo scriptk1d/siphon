@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: MIT AND LicenseRef-MITNC-1.0
+// Copyright (c) 2026 scriptk1d
+
+package workbench
+
+import (
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	"github.com/scriptk1d/nothing/badge"
+	"github.com/scriptk1d/nothing/button"
+	"github.com/scriptk1d/nothing/dialog"
+	"github.com/scriptk1d/nothing/feedback"
+	"github.com/scriptk1d/nothing/icons"
+	s "github.com/scriptk1d/nothing/style"
+	"github.com/scriptk1d/nothing/theme"
+	"github.com/scriptk1d/nothing/ui"
+)
+
+// ConfirmActionState holds reactive state for consequence-aware confirmation dialogs (UI2).
+type ConfirmActionState struct {
+	Open         *ui.Signal[bool]
+	Title        *ui.Signal[string]
+	Message      *ui.Signal[string]
+	Impact       *ui.Signal[string]
+	Severity     *ui.Signal[dialog.Severity]
+	ConfirmLabel *ui.Signal[string]
+	CancelLabel  *ui.Signal[string]
+	onConfirm    func()
+}
+
+func newConfirmActionState() *ConfirmActionState {
+	return &ConfirmActionState{
+		Open:         ui.NewSignal(false),
+		Title:        ui.NewSignal(""),
+		Message:      ui.NewSignal(""),
+		Impact:       ui.NewSignal(""),
+		Severity:     ui.NewSignal(dialog.SeverityWarning),
+		ConfirmLabel: ui.NewSignal("Confirm"),
+		CancelLabel:  ui.NewSignal("Cancel"),
+	}
+}
+
+// RequestConfirm opens the workbench consequence-aware confirmation modal (UI2).
+func (sv *Services) RequestConfirm(title, message, impact, confirmLabel string, sev dialog.Severity, onConfirm func()) {
+	if sv == nil || sv.Confirm == nil {
+		if onConfirm != nil {
+			onConfirm()
+		}
+		return
+	}
+	if confirmLabel == "" {
+		confirmLabel = "Confirm"
+	}
+	sv.Confirm.Title.Set(title)
+	sv.Confirm.Message.Set(message)
+	sv.Confirm.Impact.Set(impact)
+	sv.Confirm.Severity.Set(sev)
+	sv.Confirm.ConfirmLabel.Set(confirmLabel)
+	sv.Confirm.CancelLabel.Set("Cancel")
+	sv.Confirm.onConfirm = onConfirm
+	sv.Confirm.Open.Set(true)
+}
+
+func (a *App) renderConfirmActionModal() {
+	if a == nil || a.Svc == nil || a.Svc.Confirm == nil {
+		return
+	}
+	c := a.Svc.Confirm
+	ui.Dynamic(func() {
+		if !c.Open.Get() {
+			return
+		}
+		dialog.Confirm(dialog.ConfirmConfig{
+			Open:         c.Open,
+			Title:        c.Title.Get(),
+			Message:      c.Message.Get(),
+			Impact:       c.Impact.Get(),
+			Severity:     c.Severity.Get(),
+			ConfirmLabel: c.ConfirmLabel.Get(),
+			CancelLabel:  c.CancelLabel.Get(),
+			OnConfirm: func() {
+				fn := c.onConfirm
+				c.onConfirm = nil
+				if fn != nil {
+					fn()
+				}
+			},
+			OnCancel: func() {
+				c.onConfirm = nil
+			},
+		})
+	})
+}
+
+// RequestCloseWithGuard enforces UI3/UI5 close protection when active downloads would be interrupted.
+// Returns true if the window may close immediately, or false if the close-guard confirmation was opened.
+func (a *App) RequestCloseWithGuard() bool {
+	if a == nil || a.Svc == nil || a.Svc.Mgr == nil {
+		return true
+	}
+	if a.MinimizeToTraySig != nil && a.MinimizeToTraySig.Peek() && a.TrayAvailable && a.NativeWin != nil {
+		return true
+	}
+	act, _, _ := a.Svc.Mgr.AggregateTelemetry()
+	if act <= 0 {
+		return true
+	}
+	a.Svc.RequestConfirm(
+		"Active Transfers In Progress",
+		"Closing Siphon now will interrupt active downloads.",
+		fmt.Sprintf("%d active transfer(s) will be stopped. You can minimize to the system tray or wait until they finish.", act),
+		"Quit & Stop Transfers",
+		dialog.SeverityWarning,
+		func() {
+			a.forceQuitNow()
+		},
+	)
+	return false
+}
+
+func (a *App) forceQuitNow() {
+	if a.OnRequestQuit != nil {
+		a.OnRequestQuit()
+		return
+	}
+	if a.NativeWin != nil {
+		a.NativeWin.Close()
+	}
+}
+
+func (a *App) renderRecentNotificationsPill() {
+	if a == nil || a.Svc == nil || a.Svc.Toast == nil {
+		return
+	}
+	ui.Dynamic(func() {
+		_ = a.Svc.Toast.Items.Get()
+		recent := a.Svc.Toast.Recent()
+		if len(recent) == 0 {
+			return
+		}
+		rt := theme.ActiveRadiusTokens()
+		ui.ButtonBase().
+			Label("Recent Notifications").
+			Tooltip(fmt.Sprintf("View %d recent alert(s) and notification history", len(recent))).
+			Style(
+				s.Height(24),
+				s.MinWidth(24),
+				s.Padding(0, 8),
+				s.Align(s.Center),
+				s.Gap(5),
+				s.Radius(rt.SM),
+				s.Background(s.Palette.Surface),
+				s.BorderWidth(1),
+				s.BorderColor(s.Palette.Border),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.BorderColor(s.Palette.Accent)),
+			).
+			OnClick(func() {
+				a.Svc.RecentNotifOpen.Set(!a.Svc.RecentNotifOpen.Peek())
+			}).
+			Children(func() {
+				ui.Icon(icons.Info).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(s.Palette.Accent))
+				ui.Text(fmt.Sprintf("%d", len(recent))).Style(
+					s.Font("monospace"),
+					s.FontSize(10.5),
+					s.FontWeight(s.Bold),
+					s.TextColor(s.Palette.Text),
+				)
+			})
+	})
+}
+
+func (a *App) renderRecentNotificationsModal() {
+	if a == nil || a.Svc == nil || a.Svc.RecentNotifOpen == nil {
+		return
+	}
+	dialog.Render(dialog.Config{
+		Open:     a.Svc.RecentNotifOpen,
+		Title:    "Recent Notifications",
+		Subtitle: "Sticky alerts and recent actionable notifications preserved so errors are never missed",
+		Width:    520,
+		Body: func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.MaxHeight(320), s.Overflow(s.Scroll)).Children(func() {
+				ui.Dynamic(func() {
+					_ = a.Svc.Toast.Items.Get()
+					recent := a.Svc.Toast.Recent()
+					if len(recent) == 0 {
+						ui.Text("No archived notifications yet.").Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+						return
+					}
+					for i := len(recent) - 1; i >= 0; i-- {
+						item := recent[i]
+						tone := badge.ToneNeutral
+						toneLabel := "INFO"
+						switch item.Tone {
+						case feedback.ToneDanger:
+							tone = badge.ToneDanger
+							toneLabel = "ERROR"
+						case feedback.ToneWarning:
+							tone = badge.ToneWarning
+							toneLabel = "WARN"
+						case feedback.ToneSuccess:
+							tone = badge.ToneSuccess
+							toneLabel = "OK"
+						case feedback.ToneAccent:
+							tone = badge.ToneAccent
+							toneLabel = "NOTICE"
+						}
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Padding(8, 10),
+							s.Align(s.Center),
+							s.Justify(s.SpaceBetween),
+							s.Gap(10),
+							s.Background(s.Palette.Background),
+							s.BorderWidth(1),
+							s.BorderColor(s.Palette.Border),
+						).Children(func() {
+							ui.Column().Style(s.Width(0), s.Grow(1), s.Gap(2)).Children(func() {
+								ui.Text(item.Title).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+								if strings.TrimSpace(item.Message) != "" {
+									ui.Text(item.Message).Style(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
+								}
+							})
+							badge.Status(toneLabel, tone)
+						})
+					}
+				})
+			})
+		},
+		Footer: func() {
+			button.Primary("Close", func() { a.Svc.RecentNotifOpen.Set(false) })
+		},
+	})
+}
+
+// validateSHA256Input returns a user-facing inline validation error if raw is non-empty and not a 64-char hex digest.
+func validateSHA256Input(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed) != 64 {
+		return fmt.Sprintf("Expected 64 hex characters (got %d)", len(trimmed))
+	}
+	if _, err := hex.DecodeString(trimmed); err != nil {
+		return "SHA-256 digest must contain only hexadecimal characters (0-9, a-f)"
+	}
+	return ""
+}

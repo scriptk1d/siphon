@@ -224,6 +224,7 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 
 	// --- D. Click REAL card button: Cancel Task ---
 	mustClick("Cancel Task")
+	mustClick("Cancel Download")
 	waitUI("task canceled after clicking Cancel Task", func() bool {
 		list := app.Svc.TasksSig.Peek()
 		return len(list) == 1 && list[0].State == core.StateCanceled
@@ -250,6 +251,7 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 
 	// --- F. Click REAL card button: Remove Task ---
 	mustClick("Remove Task")
+	mustClick("Confirm Remove")
 	waitUI("task removed after clicking Remove Task", func() bool {
 		return len(app.Svc.TasksSig.Peek()) == 0
 	})
@@ -305,6 +307,7 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 	t.Log("PASS: Clicked all sidebar category filters")
 
 	mustClick("Clear Finished")
+	mustClick("Clear History")
 	waitUI("cleared finished tasks", func() bool {
 		return len(app.Svc.TasksSig.Peek()) == 0
 	})
@@ -437,6 +440,7 @@ func TestFullInteractiveClickThrough(t *testing.T) {
 		return false
 	})
 	mustClick("Remove Task")
+	mustClick("Confirm Remove")
 	waitUI("flicker check task removed", func() bool {
 		for _, item := range app.Svc.TasksSig.Peek() {
 			if item.Spec.ID == flickerSnap.Spec.ID {

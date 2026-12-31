@@ -13,6 +13,7 @@ import (
 	"github.com/scriptk1d/nothing/button"
 	"github.com/scriptk1d/nothing/card"
 	"github.com/scriptk1d/nothing/chart"
+	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/input"
@@ -246,24 +247,69 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 					Height:      32,
 				})
 			})
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				button.SecondarySM("Resume All", func() {
-					sv.RunTaskAction(func() {
-						for _, t := range sv.Mgr.List() {
-							sv.Mgr.Resume(t.Spec.ID)
-						}
+			ui.Dynamic(func() {
+				tasks := sv.TasksSig.Get()
+				resumable, pausable, finished := 0, 0, 0
+				for _, t := range tasks {
+					switch t.State {
+					case core.StatePaused, core.StateFailed, core.StateCanceled:
+						resumable++
+					case core.StateQueued, core.StateProbing, core.StateActive, core.StateVerifying:
+						pausable++
+					case core.StateCompleted:
+						finished++
+					}
+				}
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					button.Render(button.Options{
+						Label:          "Resume All",
+						Variant:        button.VariantSecondary,
+						Size:           button.SizeSM,
+						Disabled:       resumable == 0,
+						DisabledReason: "No paused, failed, or canceled tasks to resume",
+						OnClick: func() {
+							sv.RunTaskAction(func() {
+								for _, t := range sv.Mgr.List() {
+									sv.Mgr.Resume(t.Spec.ID)
+								}
+							})
+						},
 					})
-				})
-				button.SecondarySM("Pause All", func() {
-					sv.RunTaskAction(func() {
-						for _, t := range sv.Mgr.List() {
-							sv.Mgr.Pause(t.Spec.ID)
-						}
+					button.Render(button.Options{
+						Label:          "Pause All",
+						Variant:        button.VariantSecondary,
+						Size:           button.SizeSM,
+						Disabled:       pausable == 0,
+						DisabledReason: "No active downloads to pause",
+						OnClick: func() {
+							sv.RunTaskAction(func() {
+								for _, t := range sv.Mgr.List() {
+									sv.Mgr.Pause(t.Spec.ID)
+								}
+							})
+						},
 					})
-				})
-				button.SecondarySM("Clear Finished", func() {
-					sv.Mgr.ClearCompleted()
-					sv.RefreshTasks()
+					button.Render(button.Options{
+						Label:          "Clear Finished",
+						Variant:        button.VariantSecondary,
+						Size:           button.SizeSM,
+						Disabled:       finished == 0,
+						DisabledReason: "No completed tasks to clear",
+						OnClick: func() {
+							finCount := finished
+							sv.RequestConfirm(
+								"Clear Finished Tasks",
+								"Remove all completed downloads from the queue history?",
+								fmt.Sprintf("%d completed task(s) will be removed from history. Downloaded files on disk remain untouched.", finCount),
+								"Clear History",
+								dialog.SeverityWarning,
+								func() {
+									sv.Mgr.ClearCompleted()
+									sv.RefreshTasks()
+								},
+							)
+						},
+					})
 				})
 			})
 		})
@@ -501,13 +547,32 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 							sv.RunTaskAction(func() { sv.Mgr.Resume(taskID) })
 						})
 					}
+					taskName := fallbackStr(t.ResolvedName, t.Spec.URI)
 					if t.State != core.StateCompleted && t.State != core.StateCanceled {
 						cardIconActionBtn("Cancel Task", IconStop, s.LightDark(s.Hex("#dc2626"), s.Hex("#fb7185")), rad.SM, func() {
-							sv.RunTaskAction(func() { sv.Mgr.Cancel(taskID) })
+							sv.RequestConfirm(
+								"Cancel Download",
+								fmt.Sprintf("Stop transferring %q?", taskName),
+								"Active connections will be closed. You can resume this task later from the queue.",
+								"Cancel Download",
+								dialog.SeverityDanger,
+								func() {
+									sv.RunTaskAction(func() { sv.Mgr.Cancel(taskID) })
+								},
+							)
 						})
 					}
 					cardIconActionBtn("Remove Task", icons.Trash, s.Palette.TextMuted, rad.SM, func() {
-						sv.RunTaskAction(func() { sv.Mgr.Remove(taskID, false) })
+						sv.RequestConfirm(
+							"Remove Task From Queue",
+							fmt.Sprintf("Remove %q from the transfer list?", taskName),
+							"This removes the task entry from Siphon. Downloaded files on disk are kept.",
+							"Confirm Remove",
+							dialog.SeverityDanger,
+							func() {
+								sv.RunTaskAction(func() { sv.Mgr.Remove(taskID, false) })
+							},
+						)
 					})
 				})
 			})

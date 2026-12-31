@@ -4,9 +4,13 @@
 package workbench
 
 import (
+	"fmt"
 	"github.com/scriptk1d/nothing/badge"
 	"github.com/scriptk1d/nothing/button"
+	"strings"
+
 	"github.com/scriptk1d/nothing/card"
+	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
 	"github.com/scriptk1d/nothing/input"
@@ -117,27 +121,36 @@ func renderAuthWorkspace(k *wb.Kernel) {
 						input.Password(secretSig, input.PasswordOptions{Placeholder: "Enter token, password, or cookie"})
 					})
 				})
-				button.Primary("Save Rule", func() {
-					if hostSig.Peek() == "" || secretSig.Peek() == "" {
-						sv.Toast.Push("Missing Fields", "Provide both a domain pattern and secret value", feedback.ToneWarning)
-						return
-					}
-					hName := ""
-					if schemeSig.Peek() == string(authvault.SchemeCustomHeader) {
-						hName = fallbackStr(userSig.Peek(), "X-Api-Key")
-					}
-					sv.Vault.AddRule(authvault.DomainCredentialRule{
-						Label:      fallbackStr(labelSig.Peek(), hostSig.Peek()),
-						HostGlob:   hostSig.Peek(),
-						PathPrefix: pathSig.Peek(),
-						Scheme:     authvault.AuthScheme(schemeSig.Peek()),
-						Username:   userSig.Peek(),
-						HeaderName: hName,
-						Secret:     secretSig.Peek(),
+				ui.Dynamic(func() {
+					missing := strings.TrimSpace(hostSig.Get()) == "" || strings.TrimSpace(secretSig.Get()) == ""
+					button.Render(button.Options{
+						Label:          "Save Rule",
+						Variant:        button.VariantPrimary,
+						Disabled:       missing,
+						DisabledReason: "Enter both a domain pattern and a secret value",
+						OnClick: func() {
+							if hostSig.Peek() == "" || secretSig.Peek() == "" {
+								sv.Toast.Push("Missing Fields", "Provide both a domain pattern and secret value", feedback.ToneWarning)
+								return
+							}
+							hName := ""
+							if schemeSig.Peek() == string(authvault.SchemeCustomHeader) {
+								hName = fallbackStr(userSig.Peek(), "X-Api-Key")
+							}
+							sv.Vault.AddRule(authvault.DomainCredentialRule{
+								Label:      fallbackStr(labelSig.Peek(), hostSig.Peek()),
+								HostGlob:   hostSig.Peek(),
+								PathPrefix: pathSig.Peek(),
+								Scheme:     authvault.AuthScheme(schemeSig.Peek()),
+								Username:   userSig.Peek(),
+								HeaderName: hName,
+								Secret:     secretSig.Peek(),
+							})
+							secretSig.Set("")
+							rulesSig.Set(sv.Vault.ListRules())
+							sv.Toast.Push("Credential Saved", "Domain rule is now active for matching downloads", feedback.ToneSuccess)
+						},
 					})
-					secretSig.Set("")
-					rulesSig.Set(sv.Vault.ListRules())
-					sv.Toast.Push("Credential Saved", "Domain rule is now active for matching downloads", feedback.ToneSuccess)
 				})
 			})
 		})
@@ -169,8 +182,17 @@ func renderAuthWorkspace(k *wb.Kernel) {
 									ui.Text("Type: "+string(r.Scheme)).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 								})
 								button.DangerSM("Remove", func() {
-									sv.Vault.RemoveRule(r.ID)
-									rulesSig.Set(sv.Vault.ListRules())
+									sv.RequestConfirm(
+										"Remove Saved Credential",
+										fmt.Sprintf("Delete saved credential rule %q?", r.Label),
+										fmt.Sprintf("Downloads matching %s%s will no longer authenticate automatically.", r.HostGlob, r.PathPrefix),
+										"Remove Rule",
+										dialog.SeverityDanger,
+										func() {
+											sv.Vault.RemoveRule(r.ID)
+											rulesSig.Set(sv.Vault.ListRules())
+										},
+									)
 								})
 							})
 						}

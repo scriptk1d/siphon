@@ -58,6 +58,7 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 	}
 
 	saveDirSig := ui.NewSignal(sv.Mgr.DefaultSaveDir())
+	savedDirSig := ui.NewSignal(sv.Mgr.DefaultSaveDir())
 	limitMBPS := ui.NewSignal(float64(sv.Mgr.Limiter().LimitBPS()) / (1024 * 1024))
 	installedPathsSig := ui.NewSignal("")
 
@@ -74,6 +75,7 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 		}
 		clean := sv.Mgr.DefaultSaveDir()
 		saveDirSig.Set(clean)
+		savedDirSig.Set(clean)
 		if sv.AppRef != nil {
 			sv.AppRef.NewSaveDirSig.Set(clean)
 		}
@@ -106,8 +108,22 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 								applySaveDir(dir)
 							})
 						})
-						button.Primary("Apply", func() {
-							applySaveDir(saveDirSig.Peek())
+						ui.Dynamic(func() {
+							dirty := strings.TrimSpace(saveDirSig.Get()) != strings.TrimSpace(savedDirSig.Get())
+							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+								if dirty {
+									badge.Pill("UNSAVED", badge.ToneWarning)
+								}
+								button.Render(button.Options{
+									Label:          "Apply",
+									Variant:        button.VariantPrimary,
+									Disabled:       !dirty,
+									DisabledReason: "Download folder is already saved",
+									OnClick: func() {
+										applySaveDir(saveDirSig.Peek())
+									},
+								})
+							})
 						})
 					})
 				})
@@ -153,7 +169,7 @@ func renderSettingsWorkspace(k *wb.Kernel) {
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 					ui.Box().Style(s.Width(0), s.Grow(1)).Children(func() {
-						input.Slider(limitMBPS, 0, 200, 5, input.SliderOptions{})
+						input.Slider(limitMBPS, 0, 200, 5, input.SliderOptions{ShowInput: true})
 					})
 					ui.Dynamic(func() {
 						mb := limitMBPS.Get()
