@@ -45,7 +45,7 @@ func MatchesRuntimeArch(assetArch, runtimeOS, runtimeArch string) bool {
 	if assetArch == runtimeArch && validArch[runtimeArch] {
 		return true
 	}
-	if assetArch == "universal" && runtimeOS == "macos" && (runtimeArch == "amd64" || runtimeArch == "arm64") {
+	if assetArch == "universal" && (runtimeOS == "macos" || runtimeOS == "darwin") && (runtimeArch == "amd64" || runtimeArch == "arm64") {
 		return true
 	}
 	return false

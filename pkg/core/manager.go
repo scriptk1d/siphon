@@ -184,7 +184,7 @@ func (m *Manager) resolveProtocolLocked(spec TaskSpec) (TransportDriver, error) 
 		}
 		return nil, fmt.Errorf("core: protocol driver %q is not mounted", spec.Protocol)
 	}
-	for _, kind := range []ProtocolKind{ProtocolBitTorrent, ProtocolStreamMux, ProtocolSegmentedHTTP} {
+	for _, kind := range []ProtocolKind{ProtocolBitTorrent, ProtocolStreamMux, ProtocolMetalink, ProtocolFTP, ProtocolTFTP, ProtocolSFTP, ProtocolSCP, ProtocolWebDAV, ProtocolS3, ProtocolIPFS, ProtocolSegmentedHTTP} {
 		if d, ok := m.drivers[kind]; ok && d.Supports(spec.URI) {
 			return d, nil
 		}

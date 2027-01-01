@@ -112,6 +112,22 @@ func fileVisualForTask(t core.TaskStatusSnapshot) (*ui.SVG, string, s.Color) {
 		return IconFileArchiveBox, "kind.mirror", s.LightDark(s.Hex("#d97706"), s.Hex("#fbbf24"))
 	case core.ProtocolStreamMux:
 		return IconFileStream, "kind.media", s.LightDark(s.Hex("#e11d48"), s.Hex("#fb7185"))
+	case core.ProtocolFTP:
+		return IconFileArchiveBox, "kind.ftp", s.LightDark(s.Hex("#0891b2"), s.Hex("#22d3ee"))
+	case core.ProtocolTFTP:
+		return IconFileDisc, "kind.tftp", s.LightDark(s.Hex("#4f46e5"), s.Hex("#818cf8"))
+	case core.ProtocolSFTP:
+		return IconFileArchiveBox, "kind.sftp", s.LightDark(s.Hex("#0d9488"), s.Hex("#2dd4bf"))
+	case core.ProtocolWebDAV:
+		return IconFileArchiveBox, "kind.webdav", s.LightDark(s.Hex("#9333ea"), s.Hex("#c084fc"))
+	case core.ProtocolMetalink:
+		return IconFileArchiveBox, "kind.metalink", s.LightDark(s.Hex("#ea580c"), s.Hex("#fb923c"))
+	case core.ProtocolS3:
+		return IconFileArchiveBox, "kind.s3", s.LightDark(s.Hex("#ca8a04"), s.Hex("#facc15"))
+	case core.ProtocolIPFS:
+		return IconFileDisc, "kind.ipfs", s.LightDark(s.Hex("#0f766e"), s.Hex("#2dd4bf"))
+	case core.ProtocolSCP:
+		return IconFileArchiveBox, "kind.scp", s.LightDark(s.Hex("#334155"), s.Hex("#94a3b8"))
 	}
 
 	ext := strings.ToLower(filepath.Ext(t.ResolvedName))

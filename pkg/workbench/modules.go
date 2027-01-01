@@ -126,6 +126,7 @@ type Services struct {
 	pendingUIDirty       atomic.Bool
 	dialogActive         atomic.Int32
 	opActive             atomic.Int32
+	actionQ              taskActionQueue
 	lastTaskSyncNano     atomic.Int64
 	lastActiveCount      atomic.Int32
 	wakeMu               sync.Mutex
@@ -190,11 +191,10 @@ func (sv *Services) RunTaskAction(fn func()) {
 	}
 	sv.opActive.Add(1)
 	sv.wakeUI()
-	go func() {
-		defer sv.opActive.Add(-1)
-		fn()
+	sv.actionQ.enqueue(fn, func() {
+		sv.opActive.Add(-1)
 		sv.MarkForceDirty()
-	}()
+	})
 }
 
 // MarkAuthDirty flags credential or browser-session updates safely from any goroutine.

@@ -203,7 +203,7 @@ func NewServer(endpoint string, mgr *core.Manager, vault *authvault.Vault, bt *b
 		endpoint:   endpoint,
 		realSocket: realSocket,
 		token:      tok,
-		version:    "0.1.11",
+		version:    "0.1.12",
 		mgr:        mgr,
 		vault:      vault,
 		bt:         bt,

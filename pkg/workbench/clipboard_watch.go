@@ -56,7 +56,7 @@ func ExtractClipboardDownloadURIs(raw string) []string {
 					out = append(out, spec.URI)
 				}
 			}
-		case strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://"):
+		case strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "ftp://") || strings.HasPrefix(lower, "ftps://") || strings.HasPrefix(lower, "tftp://") || strings.HasPrefix(lower, "sftp://") || strings.HasPrefix(lower, "dav://") || strings.HasPrefix(lower, "davs://") || strings.HasPrefix(lower, "webdav://") || strings.HasPrefix(lower, "webdavs://") || strings.HasPrefix(lower, "s3://") || strings.HasPrefix(lower, "ipfs://") || strings.HasPrefix(lower, "ipns://") || strings.HasPrefix(lower, "scp://"):
 			u, err := url.Parse(cand)
 			if err != nil || u.Host == "" {
 				continue

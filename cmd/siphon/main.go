@@ -32,8 +32,16 @@ import (
 	"github.com/scriptk1d/siphon/pkg/bridge"
 	"github.com/scriptk1d/siphon/pkg/core"
 	"github.com/scriptk1d/siphon/pkg/crawler"
+	"github.com/scriptk1d/siphon/pkg/engine/ftp"
+	"github.com/scriptk1d/siphon/pkg/engine/ipfs"
+	"github.com/scriptk1d/siphon/pkg/engine/metalink"
+	"github.com/scriptk1d/siphon/pkg/engine/s3"
+	"github.com/scriptk1d/siphon/pkg/engine/scp"
 	"github.com/scriptk1d/siphon/pkg/engine/segmented"
+	"github.com/scriptk1d/siphon/pkg/engine/sftp"
 	"github.com/scriptk1d/siphon/pkg/engine/stream"
+	"github.com/scriptk1d/siphon/pkg/engine/tftp"
+	"github.com/scriptk1d/siphon/pkg/engine/webdav"
 	"github.com/scriptk1d/siphon/pkg/i18n"
 	"github.com/scriptk1d/siphon/pkg/ipc"
 	"github.com/scriptk1d/siphon/pkg/updater"
@@ -91,6 +99,14 @@ func buildEngineStack(runtimeDir, saveDir string) (*core.Manager, *authvault.Vau
 	bt := bittorrent.NewDriver(vault)
 	mgr.RegisterDriver(segmented.NewDriver(vault, 128*1024))
 	mgr.RegisterDriver(stream.NewDriver(vault))
+	mgr.RegisterDriver(ftp.NewDriver(vault))
+	mgr.RegisterDriver(tftp.NewDriver())
+	mgr.RegisterDriver(sftp.NewDriver(vault))
+	mgr.RegisterDriver(webdav.NewDriver(vault))
+	mgr.RegisterDriver(metalink.NewDriver(vault))
+	mgr.RegisterDriver(s3.NewDriver(vault))
+	mgr.RegisterDriver(ipfs.NewDriver(vault))
+	mgr.RegisterDriver(scp.NewDriver(vault))
 	mgr.RegisterDriver(bt)
 	mgr.RegisterDriver(crawler.NewDriver(vault))
 	return mgr, vault, bt, nil

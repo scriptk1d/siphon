@@ -355,6 +355,11 @@ func TestCrawlerRespectsMaxPagesCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	})
 	mgr.RegisterDriver(crawler.NewDriver(nil))
 
 	snap, err := mgr.Submit(core.TaskSpec{

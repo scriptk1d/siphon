@@ -16,6 +16,14 @@ const (
 	ProtocolStreamMux     ProtocolKind = "stream-mux"
 	ProtocolBitTorrent    ProtocolKind = "bittorrent"
 	ProtocolSiteMirror    ProtocolKind = "site-mirror"
+	ProtocolFTP           ProtocolKind = "ftp"
+	ProtocolTFTP          ProtocolKind = "tftp"
+	ProtocolSFTP          ProtocolKind = "sftp"
+	ProtocolWebDAV        ProtocolKind = "webdav"
+	ProtocolMetalink      ProtocolKind = "metalink"
+	ProtocolS3            ProtocolKind = "s3"
+	ProtocolIPFS          ProtocolKind = "ipfs"
+	ProtocolSCP           ProtocolKind = "scp"
 )
 
 // TaskState represents the lifecycle state of a managed transfer job.

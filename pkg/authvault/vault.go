@@ -339,3 +339,34 @@ func (v *Vault) load() {
 		core.PreserveCorruptFile(v.storeFile)
 	}
 }
+
+// LookupBasicForHost returns a matching username/secret pair from persisted Basic rules
+// (preferring an explicit profileID match, then matching host glob + path prefix).
+func (v *Vault) LookupBasicForHost(host, path, profileID string) (username, secret string, ok bool) {
+	if v == nil {
+		return "", "", false
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if profileID != "" {
+		for _, r := range v.rules {
+			if r.ID == profileID && (r.Scheme == SchemeBasic || r.Username != "") {
+				return r.Username, r.Secret, true
+			}
+		}
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	for _, r := range v.rules {
+		if r.Scheme != SchemeBasic {
+			continue
+		}
+		if r.HostGlob != "" && !hostMatchesGlob(r.HostGlob, host) {
+			continue
+		}
+		if r.PathPrefix != "" && !strings.HasPrefix(path, r.PathPrefix) {
+			continue
+		}
+		return r.Username, r.Secret, true
+	}
+	return "", "", false
+}
