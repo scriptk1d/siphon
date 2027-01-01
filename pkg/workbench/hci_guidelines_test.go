@@ -131,3 +131,95 @@ func TestHCIGuidelinesUI1ToUI6(t *testing.T) {
 		t.Fatal("UI6: expected Apply Limit control beside synchronized slider input")
 	}
 }
+
+func TestConfirmWithOptionDeleteLocalFilesToggle(t *testing.T) {
+	tmp := t.TempDir()
+	mgr, err := core.NewManager(tmp+"/store", tmp+"/downloads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		mgr.Shutdown(ctx)
+	}()
+	vault, err := authvault.NewVault(tmp + "/vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bt := bittorrent.NewDriver(vault)
+	defer bt.Close()
+	app, err := NewApp(mgr, vault, bt, tmp+"/prefs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.SplashActiveSig.Set(false)
+	tester := ui.NewTester(func() { app.RenderRoot() }, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	// Open remove confirmation with delete-local-files checkbox (default unchecked).
+	gotChecked := true
+	called := false
+	app.Svc.RequestConfirmWithOption(
+		app.Svc.TPeek("transfers.confirm.remove_title"),
+		app.Svc.TPeek("transfers.confirm.remove_msg", "demo.iso"),
+		app.Svc.TPeek("transfers.confirm.remove_impact"),
+		app.Svc.TPeek("transfers.confirm.remove_impact_delete"),
+		app.Svc.TPeek("transfers.confirm.remove_delete_files"),
+		app.Svc.TPeek("transfers.confirm.remove_btn"),
+		false,
+		dialog.SeverityDanger,
+		func(deleteFiles bool) {
+			called = true
+			gotChecked = deleteFiles
+		},
+	)
+	tester.Frame()
+	if _, ok := tester.Find("Also delete local files from disk (including partial files)"); !ok {
+		t.Fatalf("expected delete-local-files checkbox label in modal, texts=%v", tester.Texts())
+	}
+	if err := tester.Click("Confirm Remove"); err != nil {
+		t.Fatalf("click Confirm Remove (unchecked): %v", err)
+	}
+	tester.Frame()
+	if !called || gotChecked {
+		t.Fatalf("expected callback(false) when unchecked, got called=%v checked=%v", called, gotChecked)
+	}
+
+	// Re-open, check the box, verify danger impact text updates, and confirm -> callback(true).
+	called = false
+	gotChecked = false
+	app.Svc.RequestConfirmWithOption(
+		app.Svc.TPeek("transfers.confirm.remove_title"),
+		app.Svc.TPeek("transfers.confirm.remove_msg", "demo.iso"),
+		app.Svc.TPeek("transfers.confirm.remove_impact"),
+		app.Svc.TPeek("transfers.confirm.remove_impact_delete"),
+		app.Svc.TPeek("transfers.confirm.remove_delete_files"),
+		app.Svc.TPeek("transfers.confirm.remove_btn"),
+		false,
+		dialog.SeverityDanger,
+		func(deleteFiles bool) {
+			called = true
+			gotChecked = deleteFiles
+		},
+	)
+	tester.Frame()
+	if err := tester.Click("Also delete local files from disk (including partial files)"); err != nil {
+		t.Fatalf("click delete-local-files checkbox: %v", err)
+	}
+	tester.Frame()
+	if !app.Svc.Confirm.Checked.Peek() {
+		t.Fatal("expected Checked signal to become true after clicking checkbox")
+	}
+	if _, ok := tester.Find("This removes the task and permanently deletes its downloaded and temporary files from disk. This cannot be undone."); !ok {
+		t.Fatalf("expected destructive impact warning after checking box, texts=%v", tester.Texts())
+	}
+	if err := tester.Click("Confirm Remove"); err != nil {
+		t.Fatalf("click Confirm Remove (checked): %v", err)
+	}
+	tester.Frame()
+	if !called || !gotChecked {
+		t.Fatalf("expected callback(true) when checked, got called=%v checked=%v", called, gotChecked)
+	}
+}

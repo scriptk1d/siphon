@@ -306,15 +306,17 @@ func renderTransfersWorkspace(k *wb.Kernel) {
 						DisabledReason: sv.T("transfers.disabled.no_finished"),
 						OnClick: func() {
 							finCount := finished
-							sv.RequestConfirm(
+							sv.RequestConfirmWithOption(
 								sv.TPeek("transfers.confirm.clear_title"),
 								sv.TPeek("transfers.confirm.clear_msg"),
 								sv.TPeek("transfers.confirm.clear_impact", finCount),
+								sv.TPeek("transfers.confirm.clear_impact_delete", finCount),
+								sv.TPeek("transfers.confirm.clear_delete_files"),
 								sv.TPeek("transfers.confirm.clear_btn"),
+								false,
 								dialog.SeverityWarning,
-								func() {
-									sv.Mgr.ClearCompleted()
-									sv.RefreshTasks()
+								func(deleteFiles bool) {
+									sv.RunTaskAction(func() { sv.Mgr.ClearCompletedWithFiles(deleteFiles) })
 								},
 							)
 						},
@@ -590,14 +592,17 @@ func renderModernTransferCard(sv *Services, t core.TaskStatusSnapshot, selected 
 						})
 					}
 					cardIconActionBtn(sv.TPeek("transfers.tooltip.remove"), icons.Trash, s.Palette.TextMuted, rad.SM, func() {
-						sv.RequestConfirm(
+						sv.RequestConfirmWithOption(
 							sv.TPeek("transfers.confirm.remove_title"),
 							sv.TPeek("transfers.confirm.remove_msg", taskName),
 							sv.TPeek("transfers.confirm.remove_impact"),
+							sv.TPeek("transfers.confirm.remove_impact_delete"),
+							sv.TPeek("transfers.confirm.remove_delete_files"),
 							sv.TPeek("transfers.confirm.remove_btn"),
+							false,
 							dialog.SeverityDanger,
-							func() {
-								sv.RunTaskAction(func() { sv.Mgr.Remove(taskID, false) })
+							func(deleteFiles bool) {
+								sv.RunTaskAction(func() { sv.Mgr.Remove(taskID, deleteFiles) })
 							},
 						)
 					})

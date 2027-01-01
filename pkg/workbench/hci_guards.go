@@ -13,6 +13,7 @@ import (
 	"github.com/scriptk1d/nothing/dialog"
 	"github.com/scriptk1d/nothing/feedback"
 	"github.com/scriptk1d/nothing/icons"
+	"github.com/scriptk1d/nothing/input"
 	s "github.com/scriptk1d/nothing/style"
 	"github.com/scriptk1d/nothing/theme"
 	"github.com/scriptk1d/nothing/ui"
@@ -20,14 +21,18 @@ import (
 
 // ConfirmActionState holds reactive state for consequence-aware confirmation dialogs (UI2).
 type ConfirmActionState struct {
-	Open         *ui.Signal[bool]
-	Title        *ui.Signal[string]
-	Message      *ui.Signal[string]
-	Impact       *ui.Signal[string]
-	Severity     *ui.Signal[dialog.Severity]
-	ConfirmLabel *ui.Signal[string]
-	CancelLabel  *ui.Signal[string]
-	onConfirm    func()
+	Open            *ui.Signal[bool]
+	Title           *ui.Signal[string]
+	Message         *ui.Signal[string]
+	Impact          *ui.Signal[string]
+	Severity        *ui.Signal[dialog.Severity]
+	ConfirmLabel    *ui.Signal[string]
+	CancelLabel     *ui.Signal[string]
+	CheckLabel      *ui.Signal[string]
+	CheckImpact     *ui.Signal[string]
+	Checked         *ui.Signal[bool]
+	onConfirm       func()
+	onConfirmOption func(checked bool)
 }
 
 func newConfirmActionState() *ConfirmActionState {
@@ -39,6 +44,9 @@ func newConfirmActionState() *ConfirmActionState {
 		Severity:     ui.NewSignal(dialog.SeverityWarning),
 		ConfirmLabel: ui.NewSignal("Confirm"),
 		CancelLabel:  ui.NewSignal("Cancel"),
+		CheckLabel:   ui.NewSignal(""),
+		CheckImpact:  ui.NewSignal(""),
+		Checked:      ui.NewSignal(false),
 	}
 }
 
@@ -59,7 +67,42 @@ func (sv *Services) RequestConfirm(title, message, impact, confirmLabel string, 
 	sv.Confirm.Severity.Set(sev)
 	sv.Confirm.ConfirmLabel.Set(confirmLabel)
 	sv.Confirm.CancelLabel.Set(sv.TPeek("modal.add.cancel"))
+	sv.Confirm.CheckLabel.Set("")
+	sv.Confirm.CheckImpact.Set("")
+	sv.Confirm.Checked.Set(false)
 	sv.Confirm.onConfirm = onConfirm
+	sv.Confirm.onConfirmOption = nil
+	sv.Confirm.Open.Set(true)
+}
+
+// RequestConfirmWithOption opens a confirmation modal with an interactive checkbox option
+// (such as deleting local files alongside a removed download task) and dynamic impact text.
+func (sv *Services) RequestConfirmWithOption(
+	title, message, impact, checkedImpact, checkLabel, confirmLabel string,
+	defaultChecked bool,
+	sev dialog.Severity,
+	onConfirm func(checked bool),
+) {
+	if sv == nil || sv.Confirm == nil {
+		if onConfirm != nil {
+			onConfirm(defaultChecked)
+		}
+		return
+	}
+	if confirmLabel == "" {
+		confirmLabel = sv.TPeek("modal.confirm.default_confirm")
+	}
+	sv.Confirm.Title.Set(title)
+	sv.Confirm.Message.Set(message)
+	sv.Confirm.Impact.Set(impact)
+	sv.Confirm.CheckImpact.Set(checkedImpact)
+	sv.Confirm.CheckLabel.Set(checkLabel)
+	sv.Confirm.Checked.Set(defaultChecked)
+	sv.Confirm.Severity.Set(sev)
+	sv.Confirm.ConfirmLabel.Set(confirmLabel)
+	sv.Confirm.CancelLabel.Set(sv.TPeek("modal.add.cancel"))
+	sv.Confirm.onConfirm = nil
+	sv.Confirm.onConfirmOption = onConfirm
 	sv.Confirm.Open.Set(true)
 }
 
@@ -72,23 +115,108 @@ func (a *App) renderConfirmActionModal() {
 		if !c.Open.Get() {
 			return
 		}
-		dialog.Confirm(dialog.ConfirmConfig{
-			Open:         c.Open,
-			Title:        c.Title.Get(),
-			Message:      c.Message.Get(),
-			Impact:       c.Impact.Get(),
-			Severity:     c.Severity.Get(),
-			ConfirmLabel: c.ConfirmLabel.Get(),
-			CancelLabel:  c.CancelLabel.Get(),
-			OnConfirm: func() {
-				fn := c.onConfirm
-				c.onConfirm = nil
-				if fn != nil {
-					fn()
-				}
+		checkLabel := c.CheckLabel.Get()
+		if checkLabel == "" {
+			dialog.Confirm(dialog.ConfirmConfig{
+				Open:         c.Open,
+				Title:        c.Title.Get(),
+				Message:      c.Message.Get(),
+				Impact:       c.Impact.Get(),
+				Severity:     c.Severity.Get(),
+				ConfirmLabel: c.ConfirmLabel.Get(),
+				CancelLabel:  c.CancelLabel.Get(),
+				OnConfirm: func() {
+					fn := c.onConfirm
+					c.onConfirm = nil
+					if fn != nil {
+						fn()
+					}
+				},
+				OnCancel: func() {
+					c.onConfirm = nil
+				},
+			})
+			return
+		}
+
+		sev := c.Severity.Get()
+		baseImpact := c.Impact.Get()
+		checkedImpact := c.CheckImpact.Get()
+		confirmLabel := c.ConfirmLabel.Get()
+		cancelLabel := c.CancelLabel.Get()
+		dialog.Render(dialog.Config{
+			Open:  c.Open,
+			Title: c.Title.Get(),
+			Width: 460,
+			Body: func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					ui.Text(c.Message.Get()).Style(s.FontSize(13), s.TextColor(s.Palette.Text), s.Width(s.Fill))
+					input.Checkbox(c.Checked, checkLabel, nil)
+					ui.Dynamic(func() {
+						checked := c.Checked.Get()
+						impactText := baseImpact
+						isDanger := sev == dialog.SeverityDanger
+						if checked && checkedImpact != "" {
+							impactText = checkedImpact
+							isDanger = true
+						}
+						if impactText == "" {
+							return
+						}
+						bg := s.Palette.Warning.Alpha(0.10)
+						bd := s.Palette.Warning.Alpha(0.35)
+						fg := s.Palette.Text
+						if isDanger {
+							bg = s.Palette.Danger.Alpha(0.10)
+							bd = s.Palette.Danger.Alpha(0.40)
+							fg = s.Palette.Danger
+						}
+						rad := theme.ActiveRadiusTokens()
+						ui.Box().Style(
+							s.Width(s.Fill),
+							s.Padding(10, 12),
+							s.Radius(rad.SM),
+							s.Background(bg),
+							s.BorderWidth(1),
+							s.BorderColor(bd),
+						).Children(func() {
+							ui.Text(impactText).Style(s.FontSize(12), s.TextColor(fg), s.Width(s.Fill))
+						})
+					})
+				})
 			},
-			OnCancel: func() {
-				c.onConfirm = nil
+			Footer: func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+					button.SecondarySM(cancelLabel, func() {
+						c.onConfirm = nil
+						c.onConfirmOption = nil
+						c.Open.Set(false)
+					})
+					ui.Dynamic(func() {
+						confirmVariant := button.VariantPrimary
+						if sev == dialog.SeverityDanger || c.Checked.Get() {
+							confirmVariant = button.VariantDanger
+						}
+						button.Render(button.Options{
+							Label:   confirmLabel,
+							Variant: confirmVariant,
+							Size:    button.SizeSM,
+							OnClick: func() {
+								checked := c.Checked.Peek()
+								fnOpt := c.onConfirmOption
+								fn := c.onConfirm
+								c.onConfirm = nil
+								c.onConfirmOption = nil
+								c.Open.Set(false)
+								if fnOpt != nil {
+									fnOpt(checked)
+								} else if fn != nil {
+									fn()
+								}
+							},
+						})
+					})
+				})
 			},
 		})
 	})

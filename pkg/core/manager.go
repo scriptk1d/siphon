@@ -484,6 +484,7 @@ func (m *Manager) Remove(id string, deleteFiles bool) bool {
 	cancel := mt.cancel
 	doneCh := mt.doneCh
 	destPath := mt.snap.DestPath
+	saveDir := mt.snap.Spec.SaveDir
 	delete(m.tasks, id)
 	for i, oid := range m.order {
 		if oid == id {
@@ -501,12 +502,11 @@ func (m *Manager) Remove(id string, deleteFiles bool) bool {
 	if doneCh != nil {
 		select {
 		case <-doneCh:
-		case <-time.After(400 * time.Millisecond):
+		case <-time.After(1200 * time.Millisecond):
 		}
 	}
 	if deleteFiles && destPath != "" {
-		_ = os.Remove(destPath)
-		_ = os.Remove(destPath + ".siphon.meta")
+		removeTaskDiskFiles(destPath, saveDir)
 	}
 	m.notify()
 	return true
@@ -514,8 +514,19 @@ func (m *Manager) Remove(id string, deleteFiles bool) bool {
 
 // ClearCompleted purges all completed or canceled entries from the queue history (keeping downloaded files intact).
 func (m *Manager) ClearCompleted() int {
+	return m.ClearCompletedWithFiles(false)
+}
+
+// ClearCompletedWithFiles purges all completed or canceled entries from the queue history and
+// optionally removes their downloaded and temporary disk files.
+func (m *Manager) ClearCompletedWithFiles(deleteFiles bool) int {
+	type diskTarget struct {
+		destPath string
+		saveDir  string
+	}
 	m.mu.Lock()
 	removed := 0
+	var targets []diskTarget
 	kept := m.order[:0]
 	for _, id := range m.order {
 		mt, ok := m.tasks[id]
@@ -523,6 +534,12 @@ func (m *Manager) ClearCompleted() int {
 			continue
 		}
 		if mt.snap.State == StateCompleted || mt.snap.State == StateCanceled {
+			if deleteFiles && mt.snap.DestPath != "" {
+				targets = append(targets, diskTarget{
+					destPath: mt.snap.DestPath,
+					saveDir:  mt.snap.Spec.SaveDir,
+				})
+			}
 			delete(m.tasks, id)
 			removed++
 			continue
@@ -531,11 +548,72 @@ func (m *Manager) ClearCompleted() int {
 	}
 	m.order = kept
 	m.mu.Unlock()
+	for _, tgt := range targets {
+		removeTaskDiskFiles(tgt.destPath, tgt.saveDir)
+	}
 	if removed > 0 {
 		m.saveState()
 		m.notify()
 	}
 	return removed
+}
+
+func removeTaskDiskFiles(destPath, saveDir string) {
+	cleanDest := filepath.Clean(strings.TrimSpace(destPath))
+	if cleanDest == "" || cleanDest == "." || cleanDest == string(filepath.Separator) || filepath.Dir(cleanDest) == cleanDest {
+		return
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && cleanDest == filepath.Clean(home) {
+		return
+	}
+	cleanSaveDir := ""
+	if strings.TrimSpace(saveDir) != "" {
+		cleanSaveDir = filepath.Clean(saveDir)
+		if cleanDest == cleanSaveDir {
+			return
+		}
+	}
+
+	// Remove companion checkpoint and partial transfer files first.
+	for _, sidecar := range []string{
+		cleanDest + ".siphon.meta",
+		cleanDest + ".siphon.part",
+		cleanDest + ".tmp",
+	} {
+		removePathWithRetry(sidecar, false)
+	}
+
+	info, err := os.Stat(cleanDest)
+	if err != nil {
+		return
+	}
+	if info.IsDir() {
+		// Only recursively delete directories that are strictly nested under saveDir (when known).
+		if cleanSaveDir != "" {
+			rel, relErr := filepath.Rel(cleanSaveDir, cleanDest)
+			if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return
+			}
+		}
+		removePathWithRetry(cleanDest, true)
+		return
+	}
+	removePathWithRetry(cleanDest, false)
+}
+
+func removePathWithRetry(path string, recursive bool) {
+	for attempt := 0; attempt < 4; attempt++ {
+		var err error
+		if recursive {
+			err = os.RemoveAll(path)
+		} else {
+			err = os.Remove(path)
+		}
+		if err == nil || os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
 }
 
 // Shutdown gracefully pauses all active tasks, flushes checkpoints, and saves queue state.

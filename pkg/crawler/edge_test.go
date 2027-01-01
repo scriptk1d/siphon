@@ -18,12 +18,12 @@ func TestLocalRelPathForURLAndRewriteOffline(t *testing.T) {
 		t.Fatalf("root path = %q, want index.html", got)
 	}
 	u2, _ := url.Parse("https://docs.example.com/guide/intro")
-	if got := localRelPathForURL(u2, true); got != filepath.Join("guide", "intro.html") {
+	if got := filepath.ToSlash(localRelPathForURL(u2, true)); got != "guide/intro.html" {
 		t.Fatalf("html path = %q, want guide/intro.html", got)
 	}
 	u3, _ := url.Parse("https://docs.example.com/assets/app.css")
-	if got := localRelPathForURL(u3, false); got != filepath.Join("assets", "app.css") {
-		t.Fatalf("asset path = %q", got)
+	if got := filepath.ToSlash(localRelPathForURL(u3, false)); got != "assets/app.css" {
+		t.Fatalf("asset path = %q, want assets/app.css", got)
 	}
 
 	root, _ := url.Parse("https://docs.example.com/")
